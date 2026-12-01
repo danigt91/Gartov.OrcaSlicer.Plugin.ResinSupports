@@ -45,6 +45,38 @@ class ContactTests(unittest.TestCase):
             for _, second in contacts[offset + 1:]:
                 self.assertGreaterEqual(Point(first).distance(Point(second)), 1.5)
 
+    def test_density_adapts_to_nozzle_and_actual_layer_height(self):
+        stem = box(-2, -2, 0, 2)
+        cap = box(-2, -2, 12, 8)
+
+        def contacts(nozzle, height):
+            layers = [port._Slice(0, 0.2, stem), port._Slice(0.2, 0.2 + height, cap)]
+            return [xy for _, xy in port._contacts(layers, port._DEFAULTS, 30, lambda: False, nozzle)]
+
+        baseline = contacts(0.4, 0.2)
+        self.assertGreater(len(contacts(0.2, 0.2)), len(baseline))
+        self.assertGreater(len(contacts(0.4, 0.06)), len(baseline))
+        fine = contacts(0.2, 0.06)
+        self.assertGreater(len(fine), len(baseline))
+        for offset, first in enumerate(fine):
+            for second in fine[offset + 1:]:
+                self.assertGreaterEqual(Point(first).distance(Point(second)), 1.5)
+
+    def test_nozzle_diameter_uses_smallest_valid_configured_value(self):
+        self.assertEqual(port._nozzle_diameter('0.4,0.2'), 0.2)
+        self.assertEqual(port._nozzle_diameter('0,nan'), 0.4)
+        self.assertEqual(port._nozzle_diameter(None), 0.4)
+
+    def test_fine_layers_keep_narrow_extension_contacts(self):
+        stem = box(-2, -2, 0, 2)
+        cap = stem.union(box(0, -2, 4, 2)).union(box(4, -0.15, 10, 0.15))
+        layers = [port._Slice(index * 0.06, (index + 1) * 0.06, stem if index < 60 else cap)
+                  for index in range(61)]
+        contacts = list(port._contacts(layers, port._DEFAULTS, 30, lambda: False))
+        self.assertTrue(any(index == 60 and xy[0] > 6 for index, xy in contacts))
+        routes = port._plan(layers, port._DEFAULTS, 30, True, lambda: False)
+        self.assertTrue(any(member.contact and member.end[0] > 6 for member in routes.members))
+
     def test_small_island_and_zero_density(self):
         layers = [port._Slice(0, 0.2, box(0, 0, 1, 1)), port._Slice(0.2, 0.4, box(3, 0, 3.2, 0.1))]
         contacts = list(port._contacts(layers, port._DEFAULTS, 30, lambda: False))
@@ -151,7 +183,7 @@ def _coupon():
     config = {'enable_support': '0', 'support_threshold_angle': '30', 'support_on_build_plate_only': '1'}
     model = SimpleNamespace(is_fdm_support_painted=lambda: False, volumes=lambda: [])
     obj = SimpleNamespace(layers=lambda: layers, config_value=config.get, model_object=lambda: model)
-    ctx = SimpleNamespace(object=obj, step='slice', cancelled=lambda: False)
+    ctx = SimpleNamespace(object=obj, step='slice', cancelled=lambda: False, config_value={'nozzle_diameter': '0.4'}.get)
     plugin = port.ResinPinSupports()
     plugin.get_config = lambda: '{}'
     return plugin, ctx, layers, config

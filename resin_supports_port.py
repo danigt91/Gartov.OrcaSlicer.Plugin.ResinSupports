@@ -6,7 +6,7 @@
 # name = "Resin Supports"
 # description = "Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3. INSTALL: Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Supports. Allow Orca to install NumPy, Shapely, and Manifold3D if prompted. USE: In Process settings, add Resin Supports under Slicing Pipeline Plugin (not G-code post-processing). Turn native Enable support off. Start with one overhanging model on the bed without a raft. Slice the plate and check Preview under model wall line types, not Support. Pins use the model's filament and extrusion settings. CONFIGURE: Open Plugins > Config > Resin Supports for global settings, or Process > Plugin Configuration > Configure for a process override. Hover over each setting for its allowed values and default. Click Save settings, then re-slice. For a process override, also click Save preset in OrcaSlicer to keep it. Load plugin defaults fills the form without saving; Restore inherited settings clears the override. SEPARATE PART EXPORT: Export pins as a separate part is off by default. To export the model and pins as two selectable parts in one 3MF, enable it and set 3MF export path to an absolute path for a new .3mf file in an existing folder. Save settings, then slice. Allow write access if OrcaSlicer prompts. Existing files are never overwritten. When export is off, the path is ignored and pins are added directly to the slice. Export requires one object, one model part, one instance, and a non-belt printer without raft or support modifiers. Source and full guide: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports"
 # author = "Gartov"
-# version = "1.1.1"
+# version = "1.2.0"
 # type = "slicing-pipeline"
 # ///
 """Resin Supports for OrcaSlicer 2.5.3.
@@ -60,8 +60,11 @@ _DEFAULTS["require_all_contacts"] = False
 _DEFAULTS["export_separate_parts"] = False
 _DEFAULTS["separate_part_3mf_path"] = ""
 
+_REFERENCE_NOZZLE = 0.4
+_REFERENCE_LAYER_HEIGHT = 0.2
+
 _NUMBER_HELP = {
-    'pin_support_density': 'Controls how closely candidate contacts are sampled. Higher values can add more contacts, but minimum contact spacing still applies. Zero disables pin generation.',
+    'pin_support_density': 'Controls how closely candidate contacts are sampled. Smaller nozzles and thinner layers sample more densely, relative to a 0.4 mm nozzle and 0.20 mm layer. Minimum contact spacing still applies. Zero disables pin generation.',
     'pin_support_minimal_distance': 'Minimum 3D distance between sampled contacts. Raise it to prevent crowding; lowering it allows closer contacts but does not override the density limit.',
     'pin_support_head_front_diameter': 'Nominal diameter at the narrow end of a support tip. It must not exceed the pillar diameter. A smaller tip may be easier to remove, but can disappear in Preview if too narrow for the extrusion width.',
     'pin_support_head_width': 'Vertical length of the taper below the contact. Longer tapers narrow more gradually and leave less vertical room for angled branches. Zero disables the tip taper.',
@@ -250,25 +253,36 @@ def _parts(shape, kind):
 
 def _samples(patch, pitch, tip_radius):
     inset = patch.buffer(-tip_radius)
-    for island in _parts(patch if inset.is_empty else inset, "Polygon"):
+    regions = (patch,) if inset.is_empty else (inset, patch.difference(inset.buffer(pitch)))
+    for island in (island for region in regions for island in _parts(region, "Polygon")):
         left, low, right, high = island.bounds
         rows = max(1, math.ceil((high - low) / pitch))
+        first_row = (low + high - (rows - 1) * pitch) / 2
         for row in range(rows):
-            ordinate = low + (row + 0.5) * (high - low) / rows
+            ordinate = first_row + row * pitch
             cut = island.intersection(LineString([(left, ordinate), (right, ordinate)]))
             for span in _parts(cut, "LineString"):
                 start, _, end, _ = span.bounds
                 count = max(1, math.ceil((end - start) / pitch))
+                first_column = (start + end - (count - 1) * pitch) / 2
                 for column in range(count):
-                    yield start + (column + 0.5) * (end - start) / count, ordinate
+                    yield first_column + column * pitch, ordinate
 
 
-def _contacts(layers, settings, threshold, cancelled):
+def _nozzle_diameter(raw):
+    try:
+        diameters = [float(value) for value in (raw or '').split(',')]
+    except ValueError:
+        return _REFERENCE_NOZZLE
+    return min((value for value in diameters if math.isfinite(value) and value > 0), default=_REFERENCE_NOZZLE)
+
+
+def _contacts(layers, settings, threshold, cancelled, nozzle=_REFERENCE_NOZZLE):
     density = settings["pin_support_density"]
     if density == 0:
         return
     distance = settings["pin_support_minimal_distance"]
-    pitch = max(distance, math.sqrt(11.1 / (3.0 * density / 100)))
+    pitch_squared = 11.1 / (3.0 * density / 100) * (nozzle / _REFERENCE_NOZZLE)
     tangent = math.tan(math.radians(min(89, threshold + 1) if threshold > 0 else 30))
     tip_radius = settings["pin_support_head_front_diameter"] / 2
     occupied = defaultdict(list)
@@ -277,6 +291,8 @@ def _contacts(layers, settings, threshold, cancelled):
         lower, upper = layers[index - 1:index + 1]
         if upper.solid.is_empty or upper.solid.equals(lower.solid):
             continue
+        height = upper.top - upper.bottom
+        pitch = max(distance * (1 + 1e-12), math.sqrt(pitch_squared * (height / _REFERENCE_LAYER_HEIGHT)))
         reach = (upper.middle - lower.middle) / tangent
         patches = []
         for island in _parts(upper.solid, "Polygon"):
@@ -514,9 +530,9 @@ class _Routes:
         return result
 
 
-def _plan(layers, settings, threshold, plate_only, cancelled):
+def _plan(layers, settings, threshold, plate_only, cancelled, nozzle=_REFERENCE_NOZZLE):
     routes = _Routes(layers, settings, cancelled)
-    contacts = sorted(_contacts(layers, settings, threshold, cancelled), key=lambda item: -item[0])
+    contacts = sorted(_contacts(layers, settings, threshold, cancelled, nozzle), key=lambda item: -item[0])
     for index, xy in contacts:
         _check(cancelled)
         if routes.attach(index, xy, plate_only):
@@ -696,7 +712,9 @@ class ResinPinSupports(orca.slicing.SlicingPipelineCapabilityBase):
             _check(ctx.cancelled)
             layers.append(_Slice(layer.print_z - layer.height, layer.print_z, _read_solid(layer, unit)))
         threshold = float(obj.config_value('support_threshold_angle') or 0)
-        routes = _plan(layers, settings, threshold, _flag(obj.config_value('support_on_build_plate_only')), ctx.cancelled)
+        nozzle = _nozzle_diameter(ctx.config_value('nozzle_diameter'))
+        routes = _plan(layers, settings, threshold, _flag(obj.config_value('support_on_build_plate_only')),
+                   ctx.cancelled, nozzle)
         warning = ''
         if routes.rejected:
             missing = (f'{routes.rejected} of {routes.accepted + routes.rejected} contacts could not be routed. '

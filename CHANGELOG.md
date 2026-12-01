@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.0] - 2026-12-02
+
+### Changed
+
+- Contact density adapts to nozzle diameter and actual layer height while respecting the configured minimum contact spacing.
+
+### Fixed
+
+- Keep contact candidates on narrow overhang extensions that were dropped when sampling a wider connected overhang, including at 0.06 mm layer heights.
+
 ## [1.1.1] - 2026-12-02
 
 ### Changed

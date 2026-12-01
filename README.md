@@ -44,7 +44,7 @@ Hover over a setting's label or control for its range, default, and effect. Star
 
 | Setting | Default | Allowed values | What it changes |
 | --- | --- | --- | --- |
-| Contact density | 100% | 0 to 500% | Higher density samples more candidate contacts, subject to minimum spacing. Set to 0 to disable the generator without removing it from the process. |
+| Contact density | 100% | 0 to 500% | Higher density, smaller nozzles, and thinner layers sample more candidate contacts, subject to minimum spacing. The reference is a 0.4 mm nozzle and 0.20 mm layer. Sampling uses the actual height of each overhang layer and the smallest configured nozzle on multi-nozzle printers. Set to 0 to disable the generator without removing it from the process. |
 | Minimum contact spacing | 1.5 mm | 0 to 20 mm | Minimum 3D distance between sampled contacts. Increase it to reduce crowding. A value of 0 disables the minimum-distance check, but density still sets the sampling pitch. |
 | Tip diameter | 0.5 mm | 0.1 to 5 mm | Nominal width at the tip. It must not exceed pillar diameter. A smaller tip may be easier to remove, but a very narrow tip can disappear in Preview. |
 | Taper length | 1.0 mm | 0 to 20 mm | Height over which the pillar narrows toward the tip. A longer taper is more gradual and leaves less room for angled branches. Set to 0 for no tip taper. |
