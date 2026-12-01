@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1] - 2026-12-02
+
+### Changed
+
+- Renamed the plugin and its slicing pipeline entry to **Resin Supports**. The settings panel, exported 3MF labels, documentation, and catalog thumbnail now use the new name.
+- After upgrading, check that existing process presets select **Resin Supports** under **Slicing Pipeline Plugin**.
+
 ## [1.1.0] - 2026-12-01
 
 ### Added
