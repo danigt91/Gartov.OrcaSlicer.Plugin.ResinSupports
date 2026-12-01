@@ -1,27 +1,27 @@
-# Resin Pin Supports for OrcaSlicer
+# Resin Supports for OrcaSlicer
 
 [resin_supports_port.py](resin_supports_port.py) is a standalone **Slicing Pipeline Plugin** for stock OrcaSlicer **2.5.3**. It supports filament-print overhangs with tapered point contacts, shared pillars, flared feet, and optional diagonal bracing. Pins appear as ordinary model walls in Preview, not as native support paths.
 
-<img src="resin-pin-supports.png" alt="Two tapered pins and a diagonal brace supporting a layered overhang" width="480">
+<img src="resin-supports.png" alt="Two tapered pins and a diagonal brace supporting a layered overhang" width="480">
 
 ## Install and upgrade
 
-1. In **Plugins > Browse plugins > Install local plugin**, choose [resin_supports_port.py](resin_supports_port.py). Activate the package and enable **Resin Pin Supports**. On first load Orca installs NumPy, Shapely, and Manifold3D; allow network access for the package installer if needed.
-2. In your process settings, search for **Slicing Pipeline Plugin** and add **Resin Pin Supports**. Leave native **Enable support** off and remove any other support-generating pipeline plugin from this process. Do not select the G-code post-processing picker.
-3. Use **Plugins > Config > Resin Pin Supports** for global values, or **Process > Plugin Configuration > Configure** for a preset override. In the HTML form, **Save settings** applies your edits. **Load plugin defaults** fills the form without saving; **Restore inherited settings** asks Orca to clear the override. The plugin also reads the object's Orca **Threshold angle** and **On build plate only** settings. A zero angle uses the fork's 30-degree fallback.
+1. In **Plugins > Browse plugins > Install local plugin**, choose [resin_supports_port.py](resin_supports_port.py). Activate the package and enable **Resin Supports**. On first load Orca installs NumPy, Shapely, and Manifold3D; allow network access for the package installer if needed.
+2. In your process settings, search for **Slicing Pipeline Plugin** and add **Resin Supports**. Leave native **Enable support** off and remove any other support-generating pipeline plugin from this process. Do not select the G-code post-processing picker.
+3. Use **Plugins > Config > Resin Supports** for global values, or **Process > Plugin Configuration > Configure** for a preset override. In the HTML form, **Save settings** applies your edits. **Load plugin defaults** fills the form without saving; **Restore inherited settings** asks Orca to clear the override. The plugin also reads the object's Orca **Threshold angle** and **On build plate only** settings. A zero angle uses the fork's 30-degree fallback.
 4. Slice a small overhang without a raft. In **Preview**, inspect ordinary **Outer wall** paths at the first layer, the pillar junctions and immediately below the overhang. To compare against stock slicing, remove the capability from the process picker and re-slice.
 
 **Upgrading to 1.1.0:** Use **Install local plugin** again, choose the updated file, and confirm replacement. Existing pin settings carry over. **Export pins as a separate part** is off by default, so pins are still generated directly in the slice even if an export path is saved.
 
-The settings panel includes the artwork in the Python file itself. OrcaSlicer 2.5.3 does not read a catalog thumbnail from a local `.py` install; [resin-pin-supports.png](resin-pin-supports.png) is available for a catalog submission and is not required for installation.
+The settings panel includes the artwork in the Python file itself. OrcaSlicer 2.5.3 does not read a catalog thumbnail from a local `.py` install; [resin-supports.png](resin-supports.png) is available for a catalog submission and is not required for installation.
 
-**Catalog build (Windows x64):** Run `py -3.12 build.py` from the repository root. No extra Python packages are needed. Upload `dist/resin_supports_port_win_x86_64.py` as the plugin and `dist/resin-pin-supports.png` as the catalog image. Include the [AGPLv3 license](LICENSE), also copied to `dist`, when distributing the plugin. Run the command again after a source change to refresh the upload files; `dist` is not tracked by Git.
+**Catalog build (Windows x64):** Run `py -3.12 build.py` from the repository root. No extra Python packages are needed. Upload `dist/resin_supports_port_win_x86_64.py` as the plugin and `dist/resin-supports.png` as the catalog image. Include the [AGPLv3 license](LICENSE), also copied to `dist`, when distributing the plugin. Run the command again after a source change to refresh the upload files; `dist` is not tracked by Git.
 
 **OrcaCloud listing:** The [submitted description](ORCACLOUD_DESCRIPTION.md) is kept here for tracking and reuse in future catalog updates.
 
 **Short catalog description:** If the submission form does not accept the full description from the plugin manifest, use this summary:
 
-> Resin-style pin supports for OrcaSlicer 2.5.3. Install and activate the plugin, then add Resin Pin Supports under Process > Slicing Pipeline Plugin. Turn off native Enable support. Tune pins under Plugins > Config, save, and re-slice. Inspect the pins as model walls in Preview. Install steps and settings: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports
+> Resin-style pin supports for OrcaSlicer 2.5.3. Install and activate the plugin, then add Resin Supports under Process > Slicing Pipeline Plugin. Turn off native Enable support. Tune pins under Plugins > Config, save, and re-slice. Inspect the pins as model walls in Preview. Install steps and settings: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports
 
 ## Export Pins As A Separate Part
 
@@ -30,7 +30,7 @@ Use this workflow when you want pins you can select, hide, delete, or assign a d
 1. Start with one object, one model part, and one instance on a non-belt printer. Keep native supports off and do not use a raft, support painting, or modifier volumes. Save the original project separately.
 2. In **Process > Plugin Configuration > Configure**, turn on **Export pins as a separate part** and set **3MF export path** to an absolute path for a new file in an existing folder, such as `C:\Users\you\Documents\model-with-pins.3mf`. Grant the plugin write access to that file or folder in OrcaSlicer if needed. The plugin never overwrites an existing file.
 3. Save settings and slice. With export enabled, the plugin writes the 3MF if it finds printable pins; it does not add pins to that slice's Preview.
-4. Open the exported 3MF in OrcaSlicer. Expand the object in the **Objects** list and select its second part to identify the pins; Orca may rename imported parts. Use your original printer, filament, and process presets as appropriate, but remove **Resin Pin Supports** from the process pipeline so it does not generate another set. Slice again and verify the feet, braces, and tips in **Preview**.
+4. Open the exported 3MF in OrcaSlicer. Expand the object in the **Objects** list and select its second part to identify the pins; Orca may rename imported parts. Use your original printer, filament, and process presets as appropriate, but remove **Resin Supports** from the process pipeline so it does not generate another set. Slice again and verify the feet, braces, and tips in **Preview**.
 
 The export preserves the relative geometry and sliced orientation, not the original plate position, project presets, paint, or filament assignments. The exported pins are a fixed mesh: changing the model orientation or layer setup can require regenerating them. They still appear as model walls, not native **Support** paths. Turn off **Export pins as a separate part** and save to switch back to inline pins. The configured path is retained but ignored while export is off.
 
@@ -40,7 +40,7 @@ The export preserves the relative geometry and sliced orientation, not the origi
 
 Hover over a setting's label or control for its range, default, and effect. Start with the defaults on a small overhang, then change one setting at a time: use density and spacing to tune the number of contact points, and use tip diameter and vertical gap to tune the contact with the part. **Save settings** and slice again after each change. Check the first layer for the feet and the layers just below the overhang for the tips. If Orca reports missed contacts, inspect those areas before printing; try reorienting the model or adjusting routing and clearance.
 
-![Resin Pin Supports configuration panel in OrcaSlicer with the default settings shown](images/config.png)
+![Resin Supports configuration panel in OrcaSlicer with the default settings shown](images/config.png)
 
 | Setting | Default | Allowed values | What it changes |
 | --- | --- | --- | --- |

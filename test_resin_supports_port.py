@@ -208,7 +208,7 @@ class PipelineTests(unittest.TestCase):
             with ZipFile(destination) as archive:
                 root = ET.fromstring(archive.read('3D/3dmodel.model'))
         objects = root.findall('./{*}resources/{*}object')
-        self.assertEqual([obj.get('name') for obj in objects[:2]], ['Original model', 'Resin Pin Supports'])
+        self.assertEqual([obj.get('name') for obj in objects[:2]], ['Original model', 'Resin Supports'])
         self.assertEqual([part.get('objectid') for part in objects[2].findall('./{*}components/{*}component')], ['1', '2'])
         points = [np.array([[float(vertex.get(axis)) for axis in 'xyz'] for vertex in
                             obj.findall('./{*}mesh/{*}vertices/{*}vertex')]) for obj in objects[:2]]

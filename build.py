@@ -11,7 +11,7 @@ def main():
 
     files = {
         "resin_supports_port.py": "resin_supports_port_win_x86_64.py",
-        "resin-pin-supports.png": "resin-pin-supports.png",
+        "resin-supports.png": "resin-supports.png",
         "LICENSE": "LICENSE",
     }
     for source_name, output_name in files.items():

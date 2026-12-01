@@ -3,13 +3,13 @@
 # dependencies = ["shapely~=2.1", "numpy>=1.26", "manifold3d>=3.3,<4"]
 #
 # [tool.orcaslicer.plugin]
-# name = "Resin Pin Supports"
-# description = "Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3. INSTALL: Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Pin Supports. Allow Orca to install NumPy, Shapely, and Manifold3D if prompted. USE: In Process settings, add Resin Pin Supports under Slicing Pipeline Plugin (not G-code post-processing). Turn native Enable support off. Start with one overhanging model on the bed without a raft. Slice the plate and check Preview under model wall line types, not Support. Pins use the model's filament and extrusion settings. CONFIGURE: Open Plugins > Config > Resin Pin Supports for global settings, or Process > Plugin Configuration > Configure for a process override. Hover over each setting for its allowed values and default. Click Save settings, then re-slice. For a process override, also click Save preset in OrcaSlicer to keep it. Load plugin defaults fills the form without saving; Restore inherited settings clears the override. SEPARATE PART EXPORT: Export pins as a separate part is off by default. To export the model and pins as two selectable parts in one 3MF, enable it and set 3MF export path to an absolute path for a new .3mf file in an existing folder. Save settings, then slice. Allow write access if OrcaSlicer prompts. Existing files are never overwritten. When export is off, the path is ignored and pins are added directly to the slice. Export requires one object, one model part, one instance, and a non-belt printer without raft or support modifiers. Source and full guide: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports"
+# name = "Resin Supports"
+# description = "Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3. INSTALL: Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Supports. Allow Orca to install NumPy, Shapely, and Manifold3D if prompted. USE: In Process settings, add Resin Supports under Slicing Pipeline Plugin (not G-code post-processing). Turn native Enable support off. Start with one overhanging model on the bed without a raft. Slice the plate and check Preview under model wall line types, not Support. Pins use the model's filament and extrusion settings. CONFIGURE: Open Plugins > Config > Resin Supports for global settings, or Process > Plugin Configuration > Configure for a process override. Hover over each setting for its allowed values and default. Click Save settings, then re-slice. For a process override, also click Save preset in OrcaSlicer to keep it. Load plugin defaults fills the form without saving; Restore inherited settings clears the override. SEPARATE PART EXPORT: Export pins as a separate part is off by default. To export the model and pins as two selectable parts in one 3MF, enable it and set 3MF export path to an absolute path for a new .3mf file in an existing folder. Save settings, then slice. Allow write access if OrcaSlicer prompts. Existing files are never overwritten. When export is off, the path is ignored and pins are added directly to the slice. Export requires one object, one model part, one instance, and a non-belt printer without raft or support modifiers. Source and full guide: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports"
 # author = "Gartov"
 # version = "1.1.0"
 # type = "slicing-pipeline"
 # ///
-"""Resin Pin Supports for OrcaSlicer 2.5.3.
+"""Resin Supports for OrcaSlicer 2.5.3.
 
 Copyright (C) 2026 Gartov (OrcaSlicer adaptation).
 Upstream pin support generator: Stavros Kasidis and BambuStudio contributors.
@@ -118,7 +118,7 @@ def _config_html():
                                                 f'max="{maximum}" step="{step}" required></label>')
                 sections.append(f'<fieldset><legend>{title}</legend>{"".join(rows)}</fieldset>')
         return '''<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Resin Pin Supports</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Resin Supports</title>
 <style>:root{color-scheme:light dark;accent-color:#008776}*{box-sizing:border-box}
 body{margin:12px;font:14px 'Segoe UI',sans-serif}form{max-width:35rem}fieldset{border:0;padding:0;margin:0 0 1rem;min-width:0}
 legend{font-weight:600;padding:0 0 5px;border-bottom:1px solid GrayText;width:100%}
@@ -128,7 +128,7 @@ input[type=checkbox]{width:auto;justify-self:end}.actions{display:flex;gap:.45re
 header{display:flex;align-items:center;gap:.75rem;margin-bottom:1rem}
 header svg{width:96px;height:54px;flex:none}h1{font-size:1.15rem;line-height:1.25;margin:0}header small{display:block;margin-top:.2rem}
 output{display:block;margin:.5rem 0}output:empty{display:none}</style></head><body>
-<header>''' + _ARTWORK + '''<div><h1>Resin Pin Supports</h1><small>by Gartov</small></div></header>
+<header>''' + _ARTWORK + '''<div><h1>Resin Supports</h1><small>by Gartov</small></div></header>
 <form id="settings">''' + ''.join(sections) + '''
 <fieldset><legend>Bracing and coverage</legend><label title="Choose how nearby pillars are connected: Cross adds both diagonals; Zigzag alternates a single diagonal; Dynamic uses Cross when at least three spans fit and Zigzag otherwise; None adds no braces. Default: Cross. Braces that hit the model are skipped.">Pillar bracing<select name="pin_support_pillar_connection_mode" title="Choose how nearby pillars are connected: Cross adds both diagonals; Zigzag alternates a single diagonal; Dynamic uses Cross when at least three spans fit and Zigzag otherwise; None adds no braces. Default: Cross. Braces that hit the model are skipped.">
 <option value="cross">Cross</option><option value="zigzag">Zigzag</option><option value="dynamic">Dynamic</option>
@@ -594,7 +594,7 @@ def _model_mesh(obj, model, unit):
 def _write_parts(destination, model, pins, cancelled):
     model_xml = ET.Element('model', xmlns='http://schemas.microsoft.com/3dmanufacturing/core/2015/02', unit='millimeter')
     resources = ET.SubElement(model_xml, 'resources')
-    for object_id, name, (positions, faces) in (('1', 'Original model', model), ('2', 'Resin Pin Supports', pins)):
+    for object_id, name, (positions, faces) in (('1', 'Original model', model), ('2', 'Resin Supports', pins)):
         mesh = ET.SubElement(ET.SubElement(resources, 'object', id=object_id, name=name, type='model'), 'mesh')
         vertices = ET.SubElement(mesh, 'vertices')
         for index, (x_coord, y_coord, z_coord) in enumerate(positions):
@@ -606,7 +606,7 @@ def _write_parts(destination, model, pins, cancelled):
             if index % 4096 == 0:
                 _check(cancelled)
             ET.SubElement(triangles, 'triangle', v1=str(first), v2=str(second), v3=str(third))
-    assembly = ET.SubElement(resources, 'object', id='3', name='Model with resin pin supports', type='model')
+    assembly = ET.SubElement(resources, 'object', id='3', name='Model with resin supports', type='model')
     components = ET.SubElement(assembly, 'components')
     for object_id in ('1', '2'):
         ET.SubElement(components, 'component', objectid=object_id)
@@ -641,7 +641,7 @@ class ResinPinSupports(orca.slicing.SlicingPipelineCapabilityBase):
         self._warnings = []
 
     def get_name(self):
-        return 'Resin Pin Supports'
+        return 'Resin Supports'
 
     def get_default_config(self):
         return _DEFAULTS.copy()
@@ -669,7 +669,7 @@ class ResinPinSupports(orca.slicing.SlicingPipelineCapabilityBase):
         except _Cancelled:
             return orca.ExecutionResult.skipped('Pin generation cancelled')
         except ValueError as error:
-            return orca.ExecutionResult.failure(orca.PluginResult.FatalError, f'Resin Pin Supports: {error}')
+            return orca.ExecutionResult.failure(orca.PluginResult.FatalError, f'Resin Supports: {error}')
 
     def _slice(self, ctx, settings):
         obj = ctx.object
@@ -703,7 +703,7 @@ class ResinPinSupports(orca.slicing.SlicingPipelineCapabilityBase):
                        f'Lowest missed underside: Z {routes.lowest_missed_z:.2f} mm.')
             if not routes.accepted or settings['require_all_contacts']:
                 raise ValueError(f'{missing} No pins applied. Reorient or adjust the support settings.')
-            warning = (f'Resin Pin Supports: incomplete coverage. {missing} Remaining pins were generated; '
+            warning = (f'Resin Supports: incomplete coverage. {missing} Remaining pins were generated; '
                        'inspect the unsupported areas in Preview before printing.')
         sections = routes.sections()
         if not sections:

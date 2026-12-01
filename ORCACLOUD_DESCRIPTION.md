@@ -3,15 +3,15 @@ Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3.
 Source and full guide: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports
 
 ## INSTALL
-Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Pin Supports. Allow Orca to install NumPy, Shapely, and Manifold3D if prompted.
+Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Supports. Allow Orca to install NumPy, Shapely, and Manifold3D if prompted.
 
 
 ## USE
-In Process settings, add Resin Pin Supports under Slicing Pipeline Plugin (not G-code post-processing). Turn native Enable support off. Start with one overhanging model on the bed without a raft. Slice the plate and inspect the feet, pillar joins, and tips in Preview under model wall line types, not Support. Pins use the model's filament and extrusion settings.
+In Process settings, add Resin Supports under Slicing Pipeline Plugin (not G-code post-processing). Turn native Enable support off. Start with one overhanging model on the bed without a raft. Slice the plate and inspect the feet, pillar joins, and tips in Preview under model wall line types, not Support. Pins use the model's filament and extrusion settings.
 
 
 ## CONFIGURE
-Open Plugins > Config > Resin Pin Supports for global settings, or Process > Plugin Configuration > Configure for a process override.
+Open Plugins > Config > Resin Supports for global settings, or Process > Plugin Configuration > Configure for a process override.
 Hover over each setting for its allowed values and default.
 Click **Save settings** to apply changes, then re-slice. For a process override, also click **Save preset** in OrcaSlicer to keep it. A process override takes precedence over global settings.
 **Load plugin defaults** fills the form without saving; **Restore inherited settings** clears the process override. Save the process preset again to keep that reset.

@@ -18,7 +18,7 @@
 
 ## [1.0.0] - 2026-12-01
 
-First public version of Resin Pin Supports for stock OrcaSlicer 2.5.3.
+First public version of Resin Supports for stock OrcaSlicer 2.5.3.
 
 ### Added
 
