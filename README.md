@@ -15,6 +15,8 @@
 
 The settings panel includes the artwork in the Python file itself. OrcaSlicer 2.5.3 does not read a catalog thumbnail from a local `.py` install; [resin-pin-supports.png](resin-pin-supports.png) is available for a catalog submission and is not required for installation.
 
+**Catalog build (Windows x64):** Run `py -3.12 build.py` from the repository root. No extra Python packages are needed. Upload `dist/resin_supports_port_win_x86_64.py` as the plugin and `dist/resin-pin-supports.png` as the catalog image. Include the [AGPLv3 license](LICENSE), also copied to `dist`, when distributing the plugin. Run the command again after a source change to refresh the upload files; `dist` is not tracked by Git.
+
 ## Configuration
 
 Configuration values are numbers in millimetres unless otherwise noted. Setting density to zero disables the generator without removing it from the process.
