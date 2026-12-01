@@ -17,6 +17,8 @@ The settings panel includes the artwork in the Python file itself. OrcaSlicer 2.
 
 **Catalog build (Windows x64):** Run `py -3.12 build.py` from the repository root. No extra Python packages are needed. Upload `dist/resin_supports_port_win_x86_64.py` as the plugin and `dist/resin-pin-supports.png` as the catalog image. Include the [AGPLv3 license](LICENSE), also copied to `dist`, when distributing the plugin. Run the command again after a source change to refresh the upload files; `dist` is not tracked by Git.
 
+**OrcaCloud listing:** The [submitted description](ORCACLOUD_DESCRIPTION.md) is kept here for tracking and reuse in future catalog updates.
+
 **Short catalog description:** If the submission form does not accept the full description from the plugin manifest, use this summary:
 
 > Resin-style pin supports for OrcaSlicer 2.5.3. Install and activate the plugin, then add Resin Pin Supports under Process > Slicing Pipeline Plugin. Turn off native Enable support. Tune pins under Plugins > Config, save, and re-slice. Inspect the pins as model walls in Preview. Install steps and settings: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports
