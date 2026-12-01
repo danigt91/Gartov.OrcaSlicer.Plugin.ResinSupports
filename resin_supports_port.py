@@ -1,12 +1,12 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["shapely~=2.1", "numpy>=1.26"]
+# dependencies = ["shapely~=2.1", "numpy>=1.26", "manifold3d>=3.3,<4"]
 #
 # [tool.orcaslicer.plugin]
 # name = "Resin Pin Supports"
 # description = "Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3. INSTALL: Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Pin Supports. Allow Orca to install NumPy and Shapely if prompted. USE: In Process settings, add Resin Pin Supports under Slicing Pipeline Plugin (not G-code post-processing). Turn native Enable support off. Start with one overhanging model on the bed without a raft. Slice the plate and inspect the feet, pillar joins, and tips in Preview under model wall line types, not Support. Pins use the model's filament and extrusion settings. CONFIGURE: Open Plugins > Config > Resin Pin Supports for global settings, or Process > Plugin Configuration > Configure for a process override. Hover over each setting for its allowed values and default. Save settings to apply changes, then re-slice. Load plugin defaults fills the form without saving; Restore inherited settings clears the override. CONTACTS: Contact density controls how many points are sampled (0 disables pins); Minimum contact spacing prevents crowding; Tip diameter controls the contact size and must not exceed the pillar diameter; Taper length controls how gradually the tip narrows; Tip penetration can widen the final printed section without adding material inside the model. PILLARS AND FEET: Pillar diameter sets shaft and brace thickness; Foot diameter and Foot height set the width and taper height of the flare on bed-anchored pillars. ROUTING: Maximum branch length limits angled routes and brace reach (0 disables both); Maximum tips per pillar limits how many contacts share a pillar; Vertical contact gap leaves space below the overhang in whole printable layers; Side clearance leaves lateral space around the model. BRACING AND COVERAGE: Choose Cross, Zigzag, Dynamic, or None. Require all contacts to be supported stops slicing if any requested contact cannot be routed. With it off, reachable pins are kept and missed contacts are reported; if every requested contact is missed, slicing stops either way. Check Preview before printing. Source and full guide: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports"
 # author = "Gartov"
-# version = "1.0.0"
+# version = "1.1.0"
 # type = "slicing-pipeline"
 # ///
 """Resin Pin Supports for OrcaSlicer 2.5.3.
@@ -28,7 +28,11 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from html import escape
+from io import BytesIO
 from itertools import product
+from pathlib import Path
+from xml.etree import ElementTree as ET
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import shapely
 import numpy as np
@@ -53,6 +57,8 @@ _NUMBERS = {
 _DEFAULTS = {key: limits[0] for key, limits in _NUMBERS.items()}
 _DEFAULTS["pin_support_pillar_connection_mode"] = "cross"
 _DEFAULTS["require_all_contacts"] = False
+_DEFAULTS["export_separate_parts"] = False
+_DEFAULTS["separate_part_3mf_path"] = ""
 
 _NUMBER_HELP = {
     'pin_support_density': 'Controls how closely candidate contacts are sampled. Higher values can add more contacts, but minimum contact spacing still applies. Zero disables pin generation.',
@@ -128,33 +134,50 @@ output{display:block;margin:.5rem 0}output:empty{display:none}</style></head><bo
 <option value="cross">Cross</option><option value="zigzag">Zigzag</option><option value="dynamic">Dynamic</option>
 <option value="none">None</option></select></label>
 <label title="Off (default): keep reachable pins and warn about missed contacts. On: stop the slice before applying pins to the object if any requested contact cannot be routed. If no requested contacts can be routed, slicing stops in either mode.">Require all contacts to be supported<input type="checkbox" name="require_all_contacts" title="Off (default): keep reachable pins and warn about missed contacts. On: stop the slice before applying pins to the object if any requested contact cannot be routed. If no requested contacts can be routed, slicing stops in either mode."></label></fieldset>
-<div class="actions"><button type="submit">Save settings</button><button type="button" id="defaults">Load plugin defaults</button>
+<fieldset><legend>Separate part export</legend>
+<label><span>Export pins as a separate part</span><input type="checkbox" name="export_separate_parts" title="Off (default): generate pins in the same model part. On: export the model and pins as two selectable parts in one 3MF instead of adding pins to the slice."></label>
+<label><span>3MF export path</span><input type="text" name="separate_part_3mf_path" title="Default: blank. When separate part export is on, enter an absolute path to a new .3mf file in an existing folder. Existing files are never overwritten."></label></fieldset>
+<div class="actions"><button type="button" id="save">Save settings</button><button type="button" id="defaults">Load plugin defaults</button>
 <button type="button" id="restore">Restore inherited settings</button></div><output role="status" id="status"></output></form>
 <p>Copyright &copy; 2026 Gartov (OrcaSlicer adaptation). Based on the work of Stavros Kasidis and BambuStudio contributors.
 You may redistribute this plugin under the <a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU AGPL v3</a>.
 It comes with no warranty.</p>
 <script>const defaults=''' + json.dumps(_DEFAULTS) + ''';
 const form=document.querySelector('form'), statusText=document.querySelector('output'), api=window.orca;
-let pending=null, readOnly=true;
+const exportParts=form.elements.namedItem('export_separate_parts'), exportPath=form.elements.namedItem('separate_part_3mf_path');
+let pending=null, saveTimeout=null, readOnly=true;
 function show(values){for(const [key,fallback] of Object.entries(defaults)){
     const field=form.elements.namedItem(key), value=values[key] ?? fallback;
     if(field.type==='checkbox')field.checked=value;else field.value=value;
 }}
-function lock(locked){for(const field of form.querySelectorAll('input,select,button'))field.disabled=locked;}
+function syncExportPath(){exportPath.disabled=readOnly || !exportParts.checked;exportPath.required=exportParts.checked;}
+function lock(locked){for(const field of form.querySelectorAll('input,select,button'))field.disabled=locked;syncExportPath();}
 lock(true);
-api.onConfig(config=>{const values={...defaults,...config};show(values);readOnly=!!api.getContext().readOnly;lock(readOnly);
-    statusText.textContent=readOnly?'Read-only configuration.':pending && Object.keys(defaults).every(key=>values[key]===pending[key])?'Saved.':'';pending=null;
+api.onConfig(config=>{const values={...defaults,...config}, context=api.getContext();
+    readOnly=!!context.readOnly;lock(readOnly);
+    if(pending){
+        const confirmed=Object.keys(defaults).every(key=>values[key]===pending[key]);
+        clearTimeout(saveTimeout);pending=null;
+        if(!confirmed && !readOnly){statusText.textContent='OrcaSlicer did not return the submitted settings. Check the dialog for an error and try again.';return;}
+        statusText.textContent=context.scope==='preset'?'Applied to the current process. Save the process preset in OrcaSlicer to keep these changes.':'Global settings saved.';
+    }
+    show(values);syncExportPath();
+    if(readOnly)statusText.textContent='Read-only configuration.';
 });
-form.oninput=()=>{statusText.textContent='';};
-form.onsubmit=event=>{event.preventDefault();if(readOnly || !form.reportValidity())return;
+form.oninput=()=>{syncExportPath();statusText.textContent='';};
+document.querySelector('#save').onclick=()=>{
+    if(readOnly)return;
+    if(!form.reportValidity()){statusText.textContent='Check the highlighted field before saving.';return;}
     const values={};for(const key of Object.keys(defaults)){const field=form.elements.namedItem(key);
         values[key]=field.type==='checkbox'?field.checked:field.type==='number'?field.valueAsNumber:field.value;}
     if(values.pin_support_head_front_diameter>values.pin_support_pillar_diameter){statusText.textContent='Tip diameter must not exceed pillar diameter.';
         form.elements.namedItem('pin_support_head_front_diameter').focus();return;}
-    pending=values;statusText.textContent='Saving...';api.saveConfig(values);
+    clearTimeout(saveTimeout);pending=values;statusText.textContent='Saving...';
+    saveTimeout=setTimeout(()=>{if(pending)statusText.textContent='Save not confirmed. Check the OrcaSlicer dialog for an error before closing.';},5000);
+    api.saveConfig(values);
 };
-document.querySelector('#defaults').onclick=()=>{show(defaults);statusText.textContent='Defaults loaded. Save settings to apply.';};
-document.querySelector('#restore').onclick=()=>{pending=null;api.restoreDefaults();};</script></body></html>'''
+document.querySelector('#defaults').onclick=()=>{show(defaults);syncExportPath();statusText.textContent='Defaults loaded. Save settings to apply.';};
+document.querySelector('#restore').onclick=()=>{clearTimeout(saveTimeout);pending=null;statusText.textContent='';api.restoreDefaults();};</script></body></html>'''
 
 
 def _settings(raw):
@@ -181,6 +204,17 @@ def _settings(raw):
     if not isinstance(strict, bool):
         raise ValueError("require_all_contacts must be true or false")
     settings["require_all_contacts"] = strict
+    export_parts = values.get('export_separate_parts', settings['export_separate_parts'])
+    if not isinstance(export_parts, bool):
+        raise ValueError('Export pins as a separate part must be true or false')
+    destination = values.get('separate_part_3mf_path', '')
+    if not isinstance(destination, str):
+        raise ValueError('3MF export path must be text')
+    destination = destination.strip()
+    if export_parts and (not Path(destination).is_absolute() or Path(destination).suffix.lower() != '.3mf'):
+        raise ValueError('Enter an absolute path to a new .3mf file')
+    settings['export_separate_parts'] = export_parts
+    settings['separate_part_3mf_path'] = destination
     return settings
 
 
@@ -514,6 +548,89 @@ def _host_islands(shape, unit):
             for part in _parts(shapely.set_precision(shape, unit), 'Polygon')]
 
 
+def _pin_mesh(layers, sections, unit, cancelled):
+    from manifold3d import CrossSection, Error, FillRule, Manifold, OpType
+
+    slabs = []
+    for index, shape in sections.items():
+        _check(cancelled)
+        rings = [np.asarray(ring.coords)[:-1] for polygon in _parts(
+            shapely.orient_polygons(shapely.set_precision(shape, unit)), 'Polygon')
+                 for ring in (polygon.exterior, *polygon.interiors)]
+        if rings:
+            layer = layers[index]
+            slab = CrossSection(rings, FillRule.Positive).extrude(layer.top - layer.bottom)
+            if not slab.is_empty():
+                slabs.append(slab.translate((0, 0, layer.bottom)))
+    mesh = Manifold.batch_boolean(slabs, OpType.Add)
+    _check(cancelled)
+    if mesh.status() != Error.NoError or mesh.is_empty():
+        raise ValueError('Could not build a solid support mesh from the pin contours')
+    result = mesh.to_mesh64()
+    return result.vert_properties[:, :3], result.tri_verts
+
+
+def _model_mesh(obj, model, unit):
+    instances = model.instances()
+    volumes = [volume for volume in model.volumes() if volume.is_model_part()]
+    if len(instances) != 1 or len(volumes) != 1 or len(model.volumes()) != 1:
+        raise ValueError('Separate part export requires one model part and one instance')
+    volume = volumes[0]
+    mesh = volume.mesh()
+    vertices = mesh.vertices()
+    faces = mesh.triangles()
+    volume_matrix = volume.matrix()
+    positions = vertices @ volume_matrix[:3, :3].T + volume_matrix[:3, 3]
+    unshifted = positions @ instances[0].matrix()[:3, :3].T
+    center = (unshifted.min(axis=0) + unshifted.max(axis=0)) / 2
+    transform = obj.trafo()
+    positions = positions @ transform[:3, :3].T + transform[:3, 3]
+    positions[:, :2] -= np.rint(center[:2] / unit) * unit
+    if np.linalg.det((transform @ volume_matrix)[:3, :3]) < 0:
+        faces = faces[:, ::-1]
+    return positions, faces
+
+
+def _write_parts(destination, model, pins, cancelled):
+    model_xml = ET.Element('model', xmlns='http://schemas.microsoft.com/3dmanufacturing/core/2015/02', unit='millimeter')
+    resources = ET.SubElement(model_xml, 'resources')
+    for object_id, name, (positions, faces) in (('1', 'Original model', model), ('2', 'Resin Pin Supports', pins)):
+        mesh = ET.SubElement(ET.SubElement(resources, 'object', id=object_id, name=name, type='model'), 'mesh')
+        vertices = ET.SubElement(mesh, 'vertices')
+        for index, (x_coord, y_coord, z_coord) in enumerate(positions):
+            if index % 4096 == 0:
+                _check(cancelled)
+            ET.SubElement(vertices, 'vertex', x=str(x_coord), y=str(y_coord), z=str(z_coord))
+        triangles = ET.SubElement(mesh, 'triangles')
+        for index, (first, second, third) in enumerate(faces):
+            if index % 4096 == 0:
+                _check(cancelled)
+            ET.SubElement(triangles, 'triangle', v1=str(first), v2=str(second), v3=str(third))
+    assembly = ET.SubElement(resources, 'object', id='3', name='Model with resin pin supports', type='model')
+    components = ET.SubElement(assembly, 'components')
+    for object_id in ('1', '2'):
+        ET.SubElement(components, 'component', objectid=object_id)
+    ET.SubElement(ET.SubElement(model_xml, 'build'), 'item', objectid='3')
+    output = BytesIO()
+    with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
+        archive.writestr('[Content_Types].xml',
+                         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                         '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+                         '</Types>')
+        archive.writestr('_rels/.rels',
+                         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                         '<Relationship Id="rel0" Target="/3D/3dmodel.model" '
+                         'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+        archive.writestr('3D/3dmodel.model', ET.tostring(model_xml, encoding='utf-8', xml_declaration=True))
+    _check(cancelled)
+    try:
+        with Path(destination).open('xb') as stream:
+            stream.write(output.getbuffer())
+    except OSError as error:
+        raise ValueError(f'Cannot write the 3MF export: {error}. Use a new filename in an existing writable folder.') from error
+
+
 def _flag(value):
     return str(value).strip().lower() in ('true', '1')
 
@@ -559,6 +676,9 @@ class ResinPinSupports(orca.slicing.SlicingPipelineCapabilityBase):
         if settings['pin_support_density'] == 0:
             return orca.ExecutionResult.skipped('Pin density is zero')
         _check(ctx.cancelled)
+        destination = settings['separate_part_3mf_path'] if settings['export_separate_parts'] else ''
+        if destination and (len(ctx.print.objects()) != 1 or _flag(ctx.config_value('belt_printer'))):
+            raise ValueError('Separate part export requires one object on a non-belt printer')
         if _flag(obj.config_value('enable_support')):
             raise ValueError('Turn off native Enable support to avoid generating two sets of supports.')
         model = obj.model_object()
@@ -590,6 +710,13 @@ class ResinPinSupports(orca.slicing.SlicingPipelineCapabilityBase):
             if routes.accepted:
                 raise ValueError('Contacts were routed, but no printable pin contours remain.')
             return orca.ExecutionResult.success('No pin supports required')
+        if destination:
+            original = _model_mesh(obj, model, unit)
+            pins = _pin_mesh(layers, sections, unit, ctx.cancelled)
+            _write_parts(destination, original, pins, ctx.cancelled)
+            if warning:
+                self._warnings.append(warning)
+            return orca.ExecutionResult.success(f'Exported two separate parts to {destination}. {warning}'.rstrip())
         region_index = next((index for layer in host_layers for index, region in enumerate(layer.regions())
                              if not region.slices.empty()), None)
         pending = []

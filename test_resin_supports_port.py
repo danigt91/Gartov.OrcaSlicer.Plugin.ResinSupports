@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 import numpy as np
 import shapely
@@ -155,7 +157,67 @@ def _coupon():
     return plugin, ctx, layers, config
 
 
+def _export_coupon(destination):
+    from manifold3d import Manifold
+
+    plugin, ctx, layers, _ = _coupon()
+    original = (Manifold.cube((3, 3, 6)).translate((4, -1.5, 0))
+                + Manifold.cube((12, 3, 1)).translate((4, -1.5, 6))).to_mesh64()
+    mesh = SimpleNamespace(vertices=lambda: original.vert_properties, triangles=lambda: original.tri_verts)
+    volume = SimpleNamespace(is_model_part=lambda: True, is_support_modifier=lambda: False,
+                             mesh=lambda: mesh, matrix=lambda: np.eye(4))
+    model = ctx.object.model_object()
+    model.volumes = lambda: [volume]
+    model.instances = lambda: [SimpleNamespace(matrix=lambda: np.eye(4))]
+    ctx.object.trafo = lambda: np.eye(4)
+    ctx.print = SimpleNamespace(objects=lambda: [ctx.object])
+    ctx.config_value = lambda key: None
+    plugin.get_config = lambda: json.dumps({'export_separate_parts': True, 'separate_part_3mf_path': str(destination)})
+    return plugin, ctx, layers
+
+
 class PipelineTests(unittest.TestCase):
+    def test_saved_export_path_does_not_opt_in(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / 'parts.3mf'
+            for enabled in ({}, {'export_separate_parts': False}):
+                with self.subTest(settings=enabled):
+                    plugin, ctx, layers, _ = _coupon()
+                    plugin.get_config = lambda: json.dumps(dict(enabled, separate_part_3mf_path=str(destination)))
+                    self.assertEqual(plugin.execute(ctx)[0], 'ok')
+                    self.assertTrue(any(layer.added for layer in layers))
+                    self.assertFalse(destination.exists())
+
+    def test_enabled_export_requires_an_absolute_3mf_path(self):
+        for path in ('', 'relative.3mf', str(Path.cwd() / 'parts.stl')):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValueError, 'absolute path to a new .3mf file'):
+                    port._settings(json.dumps({'export_separate_parts': True, 'separate_part_3mf_path': path}))
+
+    def test_export_writes_two_aligned_parts_without_mutating_the_slice(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / 'parts.3mf'
+            plugin, ctx, layers = _export_coupon(destination)
+            status, message = plugin.execute(ctx)
+            self.assertEqual(status, 'ok', message)
+            self.assertFalse(any(layer.rebuilt or layer.added for layer in layers))
+            expected = destination.read_bytes()
+            status, message = plugin.execute(ctx)
+            self.assertEqual(status, 'error', message)
+            self.assertEqual(destination.read_bytes(), expected)
+            with ZipFile(destination) as archive:
+                root = ET.fromstring(archive.read('3D/3dmodel.model'))
+        objects = root.findall('./{*}resources/{*}object')
+        self.assertEqual([obj.get('name') for obj in objects[:2]], ['Original model', 'Resin Pin Supports'])
+        self.assertEqual([part.get('objectid') for part in objects[2].findall('./{*}components/{*}component')], ['1', '2'])
+        points = [np.array([[float(vertex.get(axis)) for axis in 'xyz'] for vertex in
+                            obj.findall('./{*}mesh/{*}vertices/{*}vertex')]) for obj in objects[:2]]
+        np.testing.assert_allclose(points[0].min(axis=0), (-6, -1.5, 0))
+        np.testing.assert_allclose(points[0].max(axis=0), (6, 1.5, 7))
+        self.assertGreater(points[1][:, 0].max(), 0)
+        self.assertAlmostEqual(points[1][:, 2].min(), 0)
+        self.assertAlmostEqual(points[1][:, 2].max(), 6)
+
     def test_config_form_matches_slicing_settings(self):
         from html.parser import HTMLParser
 
@@ -279,6 +341,30 @@ def _slabs_stl(layers, destination):
 
 @unittest.skipUnless(os.environ.get('ORCA_SLICER_CLI'), 'Set ORCA_SLICER_CLI to run the stock extrusion test')
 class StockSlicerTests(unittest.TestCase):
+    def test_separate_export_round_trips_as_two_printable_parts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            source = folder / 'parts.3mf'
+            plugin, ctx, _ = _export_coupon(source)
+            status, message = plugin.execute(ctx)
+            self.assertEqual(status, 'ok', message)
+            printer = folder / 'printer.json'
+            printer.write_text(json.dumps({'type': 'machine', 'name': 'Coupon printer', 'from': 'system',
+                                           'use_relative_e_distances': '0'}), encoding='utf-8')
+            result = subprocess.run([os.environ['ORCA_SLICER_CLI'], '--datadir', str(folder / 'settings'),
+                                     '--load-settings', str(printer), '--slice', '0', '--outputdir', str(folder),
+                                     '--export-3mf', 'roundtrip.3mf', str(source)],
+                                    cwd=folder, capture_output=True, timeout=120)
+            self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors='replace')[-2500:])
+            with ZipFile(folder / 'roundtrip.3mf') as archive:
+                settings = ET.fromstring(archive.read('Metadata/model_settings.config'))
+            objects = settings.findall('object')
+            self.assertEqual(len(objects), 1)
+            self.assertEqual([part.get('subtype') for part in objects[0].findall('part')],
+                             ['normal_part', 'normal_part'])
+            gcode, = folder.glob('*.gcode')
+            self.assertGreater(gcode.stat().st_size, 0)
+
     def test_extrusion_reaches_the_last_pin_layer(self):
         plugin, ctx, layers, _ = _coupon()
         self.assertEqual(plugin.execute(ctx)[0], 'ok')

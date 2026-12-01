@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0] - 2026-12-01
+
+### Added
+
+- Opt-in [separate-part 3MF export](README.md#export-pins-as-a-separate-part). Enable **Export pins as a separate part** to keep the model and generated pins aligned in one object as independently selectable parts. Inline generation remains the default, even with a saved export path.
+- OrcaSlicer CLI regression test that imports and re-slices the exported 3MF and checks that both parts survive.
+
 ## [1.0.0] - 2026-12-01
 
 First public version of Resin Pin Supports for stock OrcaSlicer 2.5.3.
