@@ -25,6 +25,8 @@ The settings panel includes the artwork in the Python file itself. OrcaSlicer 2.
 
 Hover over a setting's label or control for its range, default, and effect. Start with the defaults on a small overhang, then change one setting at a time: use density and spacing to tune the number of contact points, and use tip diameter and vertical gap to tune the contact with the part. **Save settings** and slice again after each change. Check the first layer for the feet and the layers just below the overhang for the tips. If Orca reports missed contacts, inspect those areas before printing; try reorienting the model or adjusting routing and clearance.
 
+![Resin Pin Supports configuration panel in OrcaSlicer with the default settings shown](images/config.png)
+
 | Setting | Default | Allowed values | What it changes |
 | --- | --- | --- | --- |
 | Contact density | 100% | 0 to 500% | Higher density samples more candidate contacts, subject to minimum spacing. Set to 0 to disable the generator without removing it from the process. |
@@ -45,6 +47,14 @@ Hover over a setting's label or control for its range, default, and effect. Star
 **Port limits:** The fork calls BambuStudio's native SLA solver and writes true support layers. The [Orca 2.5.3 bindings](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.3/src/slic3r/plugin/host/PluginHostSlicing.cpp) instead let this plugin append **object contours** before perimeters are generated. Pins use the first populated model region's material/settings, not a separate support filament or interface. The router is slice-based, not the native SLA mesh solver. Painted supports, enforcer/blocker volumes, rafts, and model lift are not supported. Placement is checked against the current object, not neighboring objects or the printer bed. Thin tips may disappear with a coarse line width; verify Preview before printing.
 
 **Verification:** With Python 3.12+, NumPy and Shapely 2.1+ installed, run `python -m unittest -v test_resin_supports_port`. Set `ORCA_SLICER_CLI` to your OrcaSlicer executable to include the extrusion test. It sends contours produced by the callback test fixture through the real slicer and checks outer-wall extrusion at the foot, shaft and tip. It does not drive the GUI plugin loader or start a print.
+
+## Preview examples
+
+Three views of a sliced model in OrcaSlicer Preview. Look for the flared feet at the build plate, diagonal braces between pillars, and tapered tips beneath overhangs. The pins are shown as model walls, not native **Support** paths.
+
+<a href="images/example_1.png"><img src="images/example_1.png" alt="Oblique view showing tall pin pillars, diagonal braces, and flared feet" width="270"></a>
+<a href="images/example_2.png"><img src="images/example_2.png" alt="Side view showing diagonal braces between adjacent pin pillars" width="270"></a>
+<a href="images/example_3.png"><img src="images/example_3.png" alt="Opposite view showing pin supports beneath model overhangs at several heights" width="270"></a>
 
 ## License and attribution
 
