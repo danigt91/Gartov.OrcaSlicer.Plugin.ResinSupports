@@ -17,26 +17,30 @@ The settings panel includes the artwork in the Python file itself. OrcaSlicer 2.
 
 **Catalog build (Windows x64):** Run `py -3.12 build.py` from the repository root. No extra Python packages are needed. Upload `dist/resin_supports_port_win_x86_64.py` as the plugin and `dist/resin-pin-supports.png` as the catalog image. Include the [AGPLv3 license](LICENSE), also copied to `dist`, when distributing the plugin. Run the command again after a source change to refresh the upload files; `dist` is not tracked by Git.
 
+**Short catalog description:** If the submission form does not accept the full description from the plugin manifest, use this summary:
+
+> Resin-style pin supports for OrcaSlicer 2.5.3. Install and activate the plugin, then add Resin Pin Supports under Process > Slicing Pipeline Plugin. Turn off native Enable support. Tune pins under Plugins > Config, save, and re-slice. Inspect the pins as model walls in Preview. Install steps and settings: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports
+
 ## Configuration
 
-Configuration values are numbers in millimetres unless otherwise noted. Setting density to zero disables the generator without removing it from the process.
+Hover over a setting's label or control for its range, default, and effect. Start with the defaults on a small overhang, then change one setting at a time: use density and spacing to tune the number of contact points, and use tip diameter and vertical gap to tune the contact with the part. **Save settings** and slice again after each change. Check the first layer for the feet and the layers just below the overhang for the tips. If Orca reports missed contacts, inspect those areas before printing; try reorienting the model or adjusting routing and clearance.
 
-| Config key | Default | Effect |
-| --- | ---: | --- |
-| `pin_support_density` | 100% | Relative contact density; 100 uses the fork's FDM factor of 3. |
-| `pin_support_minimal_distance` | 1.5 | Minimum 3D distance between sampled contacts. |
-| `pin_support_pillar_diameter` | 1.4 | Shaft and brace diameter. |
-| `pin_support_head_front_diameter` | 0.5 | Nominal tip diameter; must not exceed the shaft diameter. |
-| `pin_support_head_width` | 1.0 | Length of the taper below the contact. |
-| `pin_support_head_penetration` | 0.3 | Moves the virtual tip into the underside, widening the last printed section. Material inside the model is never extruded twice. |
-| `pin_support_base_diameter` | 8.0 | Plate foot diameter; values below shaft diameter disable the flare. Nearby feet may merge. |
-| `pin_support_base_height` | 1.0 | Height of the foot taper. Model-anchored pillars do not get a flared foot. |
-| `pin_support_max_bridge_length` | 10.0 | Maximum inclined tip-to-pillar span. Zero gives independent vertical pillars. |
-| `pin_support_max_tips_per_pillar` | 8 | Maximum contacts per shared pillar, including its original contact. |
-| `pin_support_pillar_connection_mode` | `cross` | Neighbor bracing: `cross`, `zigzag`, `dynamic` (cross for tall spans), or `none`. |
-| `contact_z_gap_mm` | 0.0 | Air gap under the underside; rounds up to whole available layers. Zero requests touching tips. |
-| `side_clearance_mm` | 0.2 | Lateral clearance from the original part on each pin layer. |
-| `require_all_contacts` | `false` | Set to `true` to stop the slice before applying any pins to an incompletely supported object. If no requested contacts can be routed, slicing stops in either mode. |
+| Setting | Default | Allowed values | What it changes |
+| --- | --- | --- | --- |
+| Contact density | 100% | 0 to 500% | Higher density samples more candidate contacts, subject to minimum spacing. Set to 0 to disable the generator without removing it from the process. |
+| Minimum contact spacing | 1.5 mm | 0 to 20 mm | Minimum 3D distance between sampled contacts. Increase it to reduce crowding. A value of 0 disables the minimum-distance check, but density still sets the sampling pitch. |
+| Tip diameter | 0.5 mm | 0.1 to 5 mm | Nominal width at the tip. It must not exceed pillar diameter. A smaller tip may be easier to remove, but a very narrow tip can disappear in Preview. |
+| Taper length | 1.0 mm | 0 to 20 mm | Height over which the pillar narrows toward the tip. A longer taper is more gradual and leaves less room for angled branches. Set to 0 for no tip taper. |
+| Tip penetration | 0.3 mm | 0 to 5 mm | Extends the virtual tip upward, which can widen the final printed section. It does not erase the contact gap or add overlapping extrusion inside the model. |
+| Pillar diameter | 1.4 mm | 0.2 to 10 mm | Sets shaft and brace thickness. Wider pillars use more material and need more room around the model. Keep this at least as large as tip diameter. |
+| Foot diameter | 8.0 mm | 0 to 30 mm | Sets the widest part of a bed-anchored pillar's base. At or below pillar diameter there is no flare. Nearby feet can merge. |
+| Foot height | 1.0 mm | 0 to 10 mm | Sets how far up a flared foot tapers to pillar diameter. Set to 0 to disable the flare. Pillars anchored to the model have no flared foot. |
+| Maximum branch length | 10.0 mm | 0 to 100 mm | Limits angled routes from contacts to pillars and the distance between braced pillars. Set to 0 to disable angled routing and bracing. |
+| Maximum tips per pillar | 8 | Whole numbers from 1 to 50 | Limits how many contacts can share a pillar, including its own tip if it has one. Lower values can create more independent pillars. |
+| Vertical contact gap | 0.0 mm | 0 to 5 mm | Requested separation below the overhang. It rounds up to available layer boundaries. Zero requests touching tips; a larger gap may ease removal but can leave no room for a pin under low overhangs. |
+| Side clearance | 0.2 mm | 0 to 5 mm | Lateral space between pins and the model. Increasing it can narrow pins or block routes. Zero removes the extra clearance, but overlapping model material is still excluded. |
+| Pillar bracing | Cross | Cross, Zigzag, Dynamic, None | Cross adds both diagonals; Zigzag alternates a single diagonal; Dynamic switches to Cross when at least three spans fit; None adds no braces. Braces that hit the model are skipped. |
+| Require all contacts to be supported | Off | Off, On | Off keeps reachable pins and warns about missed contacts. On stops the slice before applying pins if any requested contact cannot be routed. If all requested contacts are missed, the slice stops in either mode. |
 
 **Port limits:** The fork calls BambuStudio's native SLA solver and writes true support layers. The [Orca 2.5.3 bindings](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.3/src/slic3r/plugin/host/PluginHostSlicing.cpp) instead let this plugin append **object contours** before perimeters are generated. Pins use the first populated model region's material/settings, not a separate support filament or interface. The router is slice-based, not the native SLA mesh solver. Painted supports, enforcer/blocker volumes, rafts, and model lift are not supported. Placement is checked against the current object, not neighboring objects or the printer bed. Thin tips may disappear with a coarse line width; verify Preview before printing.
 

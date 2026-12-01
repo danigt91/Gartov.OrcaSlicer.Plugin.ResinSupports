@@ -4,7 +4,7 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "Resin Pin Supports"
-# description = "Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3. Routes tapered tips to shared pillars with flared feet and optional diagonal bracing. Tune contact density, spacing, pin dimensions, and clearance. Warns about missed contacts or stops slicing in strict mode. Check Preview before printing: pins appear as model walls, not native Support, and use the model's filament and extrusion settings. Source: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports"
+# description = "Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3. INSTALL: Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Pin Supports. Allow Orca to install NumPy and Shapely if prompted. USE: In Process settings, add Resin Pin Supports under Slicing Pipeline Plugin (not G-code post-processing). Turn native Enable support off. Start with one overhanging model on the bed without a raft. Slice the plate and inspect the feet, pillar joins, and tips in Preview under model wall line types, not Support. Pins use the model's filament and extrusion settings. CONFIGURE: Open Plugins > Config > Resin Pin Supports for global settings, or Process > Plugin Configuration > Configure for a process override. Hover over each setting for its allowed values and default. Save settings to apply changes, then re-slice. Load plugin defaults fills the form without saving; Restore inherited settings clears the override. CONTACTS: Contact density controls how many points are sampled (0 disables pins); Minimum contact spacing prevents crowding; Tip diameter controls the contact size and must not exceed the pillar diameter; Taper length controls how gradually the tip narrows; Tip penetration can widen the final printed section without adding material inside the model. PILLARS AND FEET: Pillar diameter sets shaft and brace thickness; Foot diameter and Foot height set the width and taper height of the flare on bed-anchored pillars. ROUTING: Maximum branch length limits angled routes and brace reach (0 disables both); Maximum tips per pillar limits how many contacts share a pillar; Vertical contact gap leaves space below the overhang in whole printable layers; Side clearance leaves lateral space around the model. BRACING AND COVERAGE: Choose Cross, Zigzag, Dynamic, or None. Require all contacts to be supported stops slicing if any requested contact cannot be routed. With it off, reachable pins are kept and missed contacts are reported; if every requested contact is missed, slicing stops either way. Check Preview before printing. Source and full guide: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports"
 # author = "Gartov"
 # version = "1.0.0"
 # type = "slicing-pipeline"
@@ -27,6 +27,7 @@ import math
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
+from html import escape
 from itertools import product
 
 import shapely
@@ -52,6 +53,21 @@ _NUMBERS = {
 _DEFAULTS = {key: limits[0] for key, limits in _NUMBERS.items()}
 _DEFAULTS["pin_support_pillar_connection_mode"] = "cross"
 _DEFAULTS["require_all_contacts"] = False
+
+_NUMBER_HELP = {
+    'pin_support_density': 'Controls how closely candidate contacts are sampled. Higher values can add more contacts, but minimum contact spacing still applies. Zero disables pin generation.',
+    'pin_support_minimal_distance': 'Minimum 3D distance between sampled contacts. Raise it to prevent crowding; lowering it allows closer contacts but does not override the density limit.',
+    'pin_support_head_front_diameter': 'Nominal diameter at the narrow end of a support tip. It must not exceed the pillar diameter. A smaller tip may be easier to remove, but can disappear in Preview if too narrow for the extrusion width.',
+    'pin_support_head_width': 'Vertical length of the taper below the contact. Longer tapers narrow more gradually and leave less vertical room for angled branches. Zero disables the tip taper.',
+    'pin_support_head_penetration': 'Extends the virtual tip upward, which can widen the last printed section of the taper. It does not close the vertical contact gap or add overlapping extrusion inside the model.',
+    'pin_support_pillar_diameter': 'Diameter of support shafts and diagonal braces. Wider pillars use more material and leave less room around the model. Keep this at least as large as the tip diameter.',
+    'pin_support_base_diameter': 'Diameter of the flared foot on bed-anchored pillars. At or below the pillar diameter there is no flare. Nearby feet may merge; check the first layer in Preview.',
+    'pin_support_base_height': 'Vertical distance over which a bed-anchored foot tapers down to the pillar diameter. Zero disables the foot flare. Pillars anchored to the model have no flared foot.',
+    'pin_support_max_bridge_length': 'Limits angled contact-to-pillar routes and the distance between pillars that can be braced. Zero disables angled routing and bracing, leaving vertical pillars only.',
+    'pin_support_max_tips_per_pillar': 'Maximum number of contacts assigned to a pillar, counting its original contact if it has one. Use whole numbers. Lowering it can lead to more independent pillars.',
+    'contact_z_gap_mm': 'Requested vertical separation between the support tip and the underside. The actual gap is rounded up to available layer boundaries. Zero requests touching tips; increasing the gap can make removal easier, but can leave low overhangs without room for a pin.',
+    'side_clearance_mm': 'Horizontal clearance from the original model on each pin layer. Increasing it can narrow the pin or block a route near the part. Zero removes the extra clearance, but overlapping model material is still excluded.',
+}
 
 _ARTWORK = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360"
 role="img" aria-label="Two tapered pins supporting a layered overhang">
@@ -89,8 +105,10 @@ def _config_html():
                 for key, label, unit in fields:
                         default, minimum, maximum = _NUMBERS[key]
                         step = '1' if key == 'pin_support_max_tips_per_pillar' else 'any'
-                        rows.append(f'<label><span>{label} <small>{unit}</small></span>'
-                                                f'<input type="number" name="{key}" value="{default}" min="{minimum}" '
+                        suffix = unit if unit == '%' else f' {unit}' if unit else ''
+                        help_text = escape(f'{_NUMBER_HELP[key]} Range: {minimum} to {maximum}{suffix}. Default: {default}{suffix}.')
+                        rows.append(f'<label title="{help_text}"><span>{label} <small>{unit}</small></span>'
+                                                f'<input title="{help_text}" type="number" name="{key}" value="{default}" min="{minimum}" '
                                                 f'max="{maximum}" step="{step}" required></label>')
                 sections.append(f'<fieldset><legend>{title}</legend>{"".join(rows)}</fieldset>')
         return '''<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -106,10 +124,10 @@ header svg{width:96px;height:54px;flex:none}h1{font-size:1.15rem;line-height:1.2
 output{display:block;margin:.5rem 0}output:empty{display:none}</style></head><body>
 <header>''' + _ARTWORK + '''<div><h1>Resin Pin Supports</h1><small>by Gartov</small></div></header>
 <form id="settings">''' + ''.join(sections) + '''
-<fieldset><legend>Bracing and coverage</legend><label>Pillar bracing<select name="pin_support_pillar_connection_mode">
+<fieldset><legend>Bracing and coverage</legend><label title="Choose how nearby pillars are connected: Cross adds both diagonals; Zigzag alternates a single diagonal; Dynamic uses Cross when at least three spans fit and Zigzag otherwise; None adds no braces. Default: Cross. Braces that hit the model are skipped.">Pillar bracing<select name="pin_support_pillar_connection_mode" title="Choose how nearby pillars are connected: Cross adds both diagonals; Zigzag alternates a single diagonal; Dynamic uses Cross when at least three spans fit and Zigzag otherwise; None adds no braces. Default: Cross. Braces that hit the model are skipped.">
 <option value="cross">Cross</option><option value="zigzag">Zigzag</option><option value="dynamic">Dynamic</option>
 <option value="none">None</option></select></label>
-<label>Require all contacts to be supported<input type="checkbox" name="require_all_contacts"></label></fieldset>
+<label title="Off (default): keep reachable pins and warn about missed contacts. On: stop the slice before applying pins to the object if any requested contact cannot be routed. If no requested contacts can be routed, slicing stops in either mode.">Require all contacts to be supported<input type="checkbox" name="require_all_contacts" title="Off (default): keep reachable pins and warn about missed contacts. On: stop the slice before applying pins to the object if any requested contact cannot be routed. If no requested contacts can be routed, slicing stops in either mode."></label></fieldset>
 <div class="actions"><button type="submit">Save settings</button><button type="button" id="defaults">Load plugin defaults</button>
 <button type="button" id="restore">Restore inherited settings</button></div><output role="status" id="status"></output></form>
 <p>Copyright &copy; 2026 Gartov (OrcaSlicer adaptation). Based on the work of Stavros Kasidis and BambuStudio contributors.

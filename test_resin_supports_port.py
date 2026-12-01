@@ -174,10 +174,14 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(plugin.has_config_ui())
         Controls().feed(plugin.get_config_ui())
         self.assertEqual(set(fields), set(plugin.get_default_config()))
+        for key, (_, attrs) in fields.items():
+            self.assertIn('default', attrs['title'].casefold(), key)
         for key, (default, minimum, maximum) in port._NUMBERS.items():
             tag, attrs = fields[key]
             self.assertEqual((tag, attrs['type']), ('input', 'number'))
             self.assertEqual(tuple(float(attrs[attr]) for attr in ('value', 'min', 'max')), (default, minimum, maximum))
+            self.assertIn(f'Range: {minimum} to {maximum}', attrs['title'])
+            self.assertIn(f'Default: {default}', attrs['title'])
         self.assertEqual(fields['pin_support_max_tips_per_pillar'][1]['step'], '1')
         self.assertEqual(fields['pin_support_pillar_connection_mode'][0], 'select')
         self.assertEqual(fields['require_all_contacts'][1]['type'], 'checkbox')
