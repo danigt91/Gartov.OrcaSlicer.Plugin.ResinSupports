@@ -4,7 +4,7 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "Resin Pin Supports"
-# description = "Resin Pin Supports brings resin-style point supports to FDM printing in OrcaSlicer 2.5.3. It detects unsupported undersides and routes tapered tips to shared pillars with flared feet and optional diagonal bracing. Tune contact density, spacing, pin dimensions, and clearance. Missed contacts trigger a warning, or can stop the slice in strict mode. Pins appear as model walls in Preview, not as native Support, and use the model's filament and extrusion settings. Check Preview before printing."
+# description = "Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3. Routes tapered tips to shared pillars with flared feet and optional diagonal bracing. Tune contact density, spacing, pin dimensions, and clearance. Warns about missed contacts or stops slicing in strict mode. Check Preview before printing: pins appear as model walls, not native Support, and use the model's filament and extrusion settings. Source: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports"
 # author = "Gartov"
 # version = "1.0.0"
 # type = "slicing-pipeline"
