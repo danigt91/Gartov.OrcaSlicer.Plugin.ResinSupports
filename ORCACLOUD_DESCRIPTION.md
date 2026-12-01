@@ -3,7 +3,7 @@ Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3.
 Source and full guide: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports
 
 ## INSTALL
-Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Pin Supports. Allow Orca to install NumPy and Shapely if prompted.
+Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Pin Supports. Allow Orca to install NumPy, Shapely, and Manifold3D if prompted.
 
 
 ## USE
@@ -13,8 +13,13 @@ In Process settings, add Resin Pin Supports under Slicing Pipeline Plugin (not G
 ## CONFIGURE
 Open Plugins > Config > Resin Pin Supports for global settings, or Process > Plugin Configuration > Configure for a process override.
 Hover over each setting for its allowed values and default.
-Save settings to apply changes, then re-slice.
-Load plugin defaults fills the form without saving; Restore inherited settings clears the override.
+Click **Save settings** to apply changes, then re-slice. For a process override, also click **Save preset** in OrcaSlicer to keep it. A process override takes precedence over global settings.
+**Load plugin defaults** fills the form without saving; **Restore inherited settings** clears the process override. Save the process preset again to keep that reset.
+
+## SEPARATE PART EXPORT
+**Export pins as a separate part** is off by default, so pins are added directly to the sliced model. To export instead, enable it and enter an absolute **3MF export path** to a new `.3mf` file in an existing folder. Save settings, then slice. Allow write access to the export file or folder if OrcaSlicer prompts. Existing files are never overwritten.
+
+Import the exported 3MF to work with the model and pins as two selectable parts. Export requires one object with one model part and one instance, on a non-belt printer, without a raft or support modifiers. Turn the option off to return to inline pins; the saved path is ignored while export is off.
 
 #### CONTACTS
 Contact density controls how many points are sampled (0 disables pins);
