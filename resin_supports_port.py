@@ -1,0 +1,603 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["shapely~=2.1", "numpy>=1.26"]
+#
+# [tool.orcaslicer.plugin]
+# name = "Resin Pin Supports"
+# description = "Supports FDM overhangs with tapered point contacts, shared pillars, and optional bracing. Pins appear as model walls in Preview."
+# author = "Gartov"
+# version = "1.0.0"
+# type = "slicing-pipeline"
+# ///
+"""Resin Pin Supports for OrcaSlicer 2.5.3.
+
+Copyright (C) 2026 Gartov (OrcaSlicer adaptation).
+Upstream pin support generator: Stavros Kasidis and BambuStudio contributors.
+https://github.com/stavroskasidis/BambuStudio-ResinSupports/blob/b1f8822b9aeabdca6b5fb2de682e0d9da64ca5af/src/libslic3r/Support/PinSupport.cpp
+Modified by Gartov as a Python port for OrcaSlicer (2026-12-01).
+SPDX-License-Identifier: AGPL-3.0-only
+
+You may redistribute and/or modify this program under the GNU Affero General
+Public License, version 3. It is provided without any warranty. See the
+accompanying LICENSE or https://www.gnu.org/licenses/agpl-3.0.html.
+"""
+
+import json
+import math
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+from dataclasses import dataclass
+from itertools import product
+
+import shapely
+import numpy as np
+import orca
+from shapely.geometry import LineString, Point, Polygon, box
+
+
+_NUMBERS = {
+    "pin_support_pillar_diameter": (1.4, 0.2, 10),
+    "pin_support_head_front_diameter": (0.5, 0.1, 5),
+    "pin_support_head_penetration": (0.3, 0, 5),
+    "pin_support_head_width": (1.0, 0, 20),
+    "pin_support_base_diameter": (8.0, 0, 30),
+    "pin_support_base_height": (1.0, 0, 10),
+    "pin_support_density": (100, 0, 500),
+    "pin_support_minimal_distance": (1.5, 0, 20),
+    "pin_support_max_bridge_length": (10.0, 0, 100),
+    "pin_support_max_tips_per_pillar": (8, 1, 50),
+    "contact_z_gap_mm": (0.0, 0, 5),
+    "side_clearance_mm": (0.2, 0, 5),
+}
+_DEFAULTS = {key: limits[0] for key, limits in _NUMBERS.items()}
+_DEFAULTS["pin_support_pillar_connection_mode"] = "cross"
+_DEFAULTS["require_all_contacts"] = False
+
+_ARTWORK = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360"
+role="img" aria-label="Two tapered pins supporting a layered overhang">
+<rect width="640" height="360" rx="24" fill="#182827"/>
+<path d="M94 300H546M130 314H510" fill="none" stroke="#52716b" stroke-width="3" stroke-linecap="round"/>
+<path d="M236 277 253 260V173L263 150 273 173V260L290 277Z
+M379 277 396 260V173L406 150 416 173V260L433 277Z" fill="#60dbc0"/>
+<path d="M270 236 399 197" stroke="#60dbc0" stroke-width="13"/>
+<path d="M270 237 399 198" stroke="#182827" stroke-width="2" opacity=".35"/>
+<path d="M138 62H504V145H197V277H138Z" fill="#f2bd77"/>
+<path d="M138 83H504M138 104H504M138 125H504M138 146H197M138 167H197
+M138 188H197M138 209H197M138 230H197M138 251H197" stroke="#a96536" stroke-width="3"/>
+<path d="M124 277H516" stroke="#9fbbb1" stroke-width="5" stroke-linecap="round"/>
+</svg>'''
+
+
+def _config_html():
+        groups = (
+                ('Contacts', (('pin_support_density', 'Contact density', '%'),
+                                            ('pin_support_minimal_distance', 'Minimum contact spacing', 'mm'),
+                                            ('pin_support_head_front_diameter', 'Tip diameter', 'mm'),
+                                            ('pin_support_head_width', 'Taper length', 'mm'),
+                                            ('pin_support_head_penetration', 'Tip penetration', 'mm'))),
+                ('Pillars and feet', (('pin_support_pillar_diameter', 'Pillar diameter', 'mm'),
+                                                            ('pin_support_base_diameter', 'Foot diameter', 'mm'),
+                                                            ('pin_support_base_height', 'Foot height', 'mm'))),
+                ('Routing', (('pin_support_max_bridge_length', 'Maximum branch length', 'mm'),
+                                         ('pin_support_max_tips_per_pillar', 'Maximum tips per pillar', ''),
+                                         ('contact_z_gap_mm', 'Vertical contact gap', 'mm'),
+                                         ('side_clearance_mm', 'Side clearance', 'mm'))),
+        )
+        sections = []
+        for title, fields in groups:
+                rows = []
+                for key, label, unit in fields:
+                        default, minimum, maximum = _NUMBERS[key]
+                        step = '1' if key == 'pin_support_max_tips_per_pillar' else 'any'
+                        rows.append(f'<label><span>{label} <small>{unit}</small></span>'
+                                                f'<input type="number" name="{key}" value="{default}" min="{minimum}" '
+                                                f'max="{maximum}" step="{step}" required></label>')
+                sections.append(f'<fieldset><legend>{title}</legend>{"".join(rows)}</fieldset>')
+        return '''<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Resin Pin Supports</title>
+<style>:root{color-scheme:light dark;accent-color:#008776}*{box-sizing:border-box}
+body{margin:12px;font:14px 'Segoe UI',sans-serif}form{max-width:35rem}fieldset{border:0;padding:0;margin:0 0 1rem;min-width:0}
+legend{font-weight:600;padding:0 0 5px;border-bottom:1px solid GrayText;width:100%}
+label{display:grid;grid-template-columns:minmax(0,1fr) minmax(5rem,28%);gap:.6rem;align-items:center;margin:.45rem 0}
+small{color:GrayText}input,select,button{font:inherit;padding:.25rem .4rem}input,select{width:100%;min-width:0}
+input[type=checkbox]{width:auto;justify-self:end}.actions{display:flex;gap:.45rem;flex-wrap:wrap}
+header{display:flex;align-items:center;gap:.75rem;margin-bottom:1rem}
+header svg{width:96px;height:54px;flex:none}h1{font-size:1.15rem;line-height:1.25;margin:0}header small{display:block;margin-top:.2rem}
+output{display:block;margin:.5rem 0}output:empty{display:none}</style></head><body>
+<header>''' + _ARTWORK + '''<div><h1>Resin Pin Supports</h1><small>by Gartov</small></div></header>
+<form id="settings">''' + ''.join(sections) + '''
+<fieldset><legend>Bracing and coverage</legend><label>Pillar bracing<select name="pin_support_pillar_connection_mode">
+<option value="cross">Cross</option><option value="zigzag">Zigzag</option><option value="dynamic">Dynamic</option>
+<option value="none">None</option></select></label>
+<label>Require all contacts to be supported<input type="checkbox" name="require_all_contacts"></label></fieldset>
+<div class="actions"><button type="submit">Save settings</button><button type="button" id="defaults">Load plugin defaults</button>
+<button type="button" id="restore">Restore inherited settings</button></div><output role="status" id="status"></output></form>
+<p>Copyright &copy; 2026 Gartov (OrcaSlicer adaptation). Based on the work of Stavros Kasidis and BambuStudio contributors.
+You may redistribute this plugin under the <a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU AGPL v3</a>.
+It comes with no warranty.</p>
+<script>const defaults=''' + json.dumps(_DEFAULTS) + ''';
+const form=document.querySelector('form'), statusText=document.querySelector('output'), api=window.orca;
+let pending=null, readOnly=true;
+function show(values){for(const [key,fallback] of Object.entries(defaults)){
+    const field=form.elements.namedItem(key), value=values[key] ?? fallback;
+    if(field.type==='checkbox')field.checked=value;else field.value=value;
+}}
+function lock(locked){for(const field of form.querySelectorAll('input,select,button'))field.disabled=locked;}
+lock(true);
+api.onConfig(config=>{const values={...defaults,...config};show(values);readOnly=!!api.getContext().readOnly;lock(readOnly);
+    statusText.textContent=readOnly?'Read-only configuration.':pending && Object.keys(defaults).every(key=>values[key]===pending[key])?'Saved.':'';pending=null;
+});
+form.oninput=()=>{statusText.textContent='';};
+form.onsubmit=event=>{event.preventDefault();if(readOnly || !form.reportValidity())return;
+    const values={};for(const key of Object.keys(defaults)){const field=form.elements.namedItem(key);
+        values[key]=field.type==='checkbox'?field.checked:field.type==='number'?field.valueAsNumber:field.value;}
+    if(values.pin_support_head_front_diameter>values.pin_support_pillar_diameter){statusText.textContent='Tip diameter must not exceed pillar diameter.';
+        form.elements.namedItem('pin_support_head_front_diameter').focus();return;}
+    pending=values;statusText.textContent='Saving...';api.saveConfig(values);
+};
+document.querySelector('#defaults').onclick=()=>{show(defaults);statusText.textContent='Defaults loaded. Save settings to apply.';};
+document.querySelector('#restore').onclick=()=>{pending=null;api.restoreDefaults();};</script></body></html>'''
+
+
+def _settings(raw):
+    values = json.loads(raw or "{}")
+    if not isinstance(values, dict):
+        raise ValueError("Pin configuration must be a JSON object")
+    settings = _DEFAULTS.copy()
+    for key, (default, low, high) in _NUMBERS.items():
+        value = values.get(key, default)
+        if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
+            raise ValueError(f"{key} must be a number from {low} to {high}")
+        settings[key] = value
+    key = "pin_support_max_tips_per_pillar"
+    if int(settings[key]) != settings[key]:
+        raise ValueError(f"{key} must be a whole number")
+    key = "pin_support_pillar_connection_mode"
+    mode = values.get(key, settings[key])
+    if mode not in ("cross", "zigzag", "dynamic", "none"):
+        raise ValueError(f"{key} must be cross, zigzag, dynamic or none")
+    settings[key] = mode
+    if settings["pin_support_head_front_diameter"] > settings["pin_support_pillar_diameter"]:
+        raise ValueError("Contact tip must not be wider than the pillar")
+    strict = values.get("require_all_contacts", settings["require_all_contacts"])
+    if not isinstance(strict, bool):
+        raise ValueError("require_all_contacts must be true or false")
+    settings["require_all_contacts"] = strict
+    return settings
+
+
+@dataclass(frozen=True)
+class _Slice:
+    bottom: float
+    top: float
+    solid: object
+
+    @property
+    def middle(self):
+        return (self.bottom + self.top) * 0.5
+
+
+class _Cancelled(Exception):
+    pass
+
+
+def _check(cancelled):
+    if cancelled():
+        raise _Cancelled
+
+
+def _parts(shape, kind):
+    if shape.is_empty:
+        return
+    if shape.geom_type == kind:
+        yield shape
+    elif hasattr(shape, "geoms"):
+        for part in shape.geoms:
+            yield from _parts(part, kind)
+
+
+def _samples(patch, pitch, tip_radius):
+    inset = patch.buffer(-tip_radius)
+    for island in _parts(patch if inset.is_empty else inset, "Polygon"):
+        left, low, right, high = island.bounds
+        rows = max(1, math.ceil((high - low) / pitch))
+        for row in range(rows):
+            ordinate = low + (row + 0.5) * (high - low) / rows
+            cut = island.intersection(LineString([(left, ordinate), (right, ordinate)]))
+            for span in _parts(cut, "LineString"):
+                start, _, end, _ = span.bounds
+                count = max(1, math.ceil((end - start) / pitch))
+                for column in range(count):
+                    yield start + (column + 0.5) * (end - start) / count, ordinate
+
+
+def _contacts(layers, settings, threshold, cancelled):
+    density = settings["pin_support_density"]
+    if density == 0:
+        return
+    distance = settings["pin_support_minimal_distance"]
+    pitch = max(distance, math.sqrt(11.1 / (3.0 * density / 100)))
+    tangent = math.tan(math.radians(min(89, threshold + 1) if threshold > 0 else 30))
+    tip_radius = settings["pin_support_head_front_diameter"] / 2
+    occupied = defaultdict(list)
+    for index in range(1, len(layers)):
+        _check(cancelled)
+        lower, upper = layers[index - 1:index + 1]
+        if upper.solid.is_empty or upper.solid.equals(lower.solid):
+            continue
+        reach = (upper.middle - lower.middle) / tangent
+        patches = []
+        for island in _parts(upper.solid, "Polygon"):
+            overlap = island.intersection(lower.solid)
+            unsupported = island if overlap.area == 0 else island.difference(overlap.buffer(reach))
+            patches.extend(_parts(unsupported, "Polygon"))
+        for patch in patches:
+            for sample, (horizontal, vertical) in enumerate(_samples(patch, pitch, tip_radius)):
+                if sample % 128 == 0:
+                    _check(cancelled)
+                point = (horizontal, vertical, upper.bottom)
+                if distance:
+                    cell = tuple(math.floor(value / distance) for value in point)
+                    col, row, level = cell
+                    nearby = (other for dx, dy, dz in product((-1, 0, 1), repeat=3)
+                              for other in occupied.get((col + dx, row + dy, level + dz), ()))
+                    if any(math.dist(point, other) < distance for other in nearby):
+                        continue
+                    occupied[cell].append(point)
+                yield index, (horizontal, vertical)
+
+
+def _pin_radius(z, bottom, top, pillar, foot, foot_height, tip, head_length):
+    """Radius at a slice plane in mm; inputs are radii, not UI diameters."""
+    if not bottom <= z <= top:
+        return 0.0
+    radius = pillar
+    if foot_height > 0 and z < bottom + foot_height:
+        radius += (foot - pillar) * (1.0 - (z - bottom) / foot_height)
+    if head_length > 0 and z > top - head_length:
+        radius = min(radius, tip + (pillar - tip) * (top - z) / head_length)
+    return radius
+
+
+@dataclass
+class _Member:
+    start: tuple
+    end: tuple
+    bottom: float
+    top: float
+    neck: float = 0.0
+    contact: bool = True
+    foot: bool = False
+
+    def center(self, z):
+        run = self.top - self.neck - self.bottom
+        fraction = min(1.0, max(0.0, (z - self.bottom) / run)) if run > 0 else 1.0
+        return tuple(start + (end - start) * fraction for start, end in zip(self.start, self.end))
+
+
+@dataclass
+class _Pillar:
+    member: _Member
+    tips: int = 1
+
+
+class _Routes:
+    def __init__(self, layers, settings, cancelled):
+        self.layers = layers
+        self.settings = settings
+        self.cancelled = cancelled
+        self.zs = [layer.middle for layer in layers]
+        self.tops = [layer.top for layer in layers]
+        self.ground = layers[0].bottom
+        bounds = [layer.solid.bounds for layer in layers if not layer.solid.is_empty]
+        self.envelope = None
+        if bounds:
+            left, low, right, high = zip(*bounds)
+            self.envelope = box(min(left), min(low), max(right), max(high))
+        self.keepouts = {}
+        self.pillars = []
+        self.cells = defaultdict(list)
+        self.members = []
+        self.accepted = 0
+        self.rejected = 0
+        self.lowest_missed_z = None
+
+    def indices(self, member):
+        ceilings = self.tops if member.contact else self.zs
+        return range(bisect_left(self.zs, member.bottom), bisect_right(ceilings, member.top + 1e-8))
+
+    def keepout(self, index):
+        if index not in self.keepouts:
+            solid = self.layers[index].solid
+            gap = self.settings['side_clearance_mm']
+            shape = solid.buffer(gap) if gap and not solid.is_empty else solid
+            shapely.prepare(shape)
+            self.keepouts[index] = shape
+        return self.keepouts[index]
+
+    def clear(self, member):
+        indices = self.indices(member)
+        if not indices:
+            return False
+        for index in indices:
+            if index % 64 == 0:
+                _check(self.cancelled)
+            if shapely.intersects_xy(self.keepout(index), *member.center(self.zs[index])):
+                return False
+        return True
+
+    def cell(self, xy):
+        size = self.settings['pin_support_max_bridge_length'] or 1
+        return tuple(math.floor(value / size) for value in xy)
+
+    def neighbours(self, xy):
+        span = self.settings['pin_support_max_bridge_length']
+        if span <= 0:
+            return []
+        col, row = self.cell(xy)
+        candidates = ((math.dist(xy, self.pillars[index].member.start), index)
+                      for dx, dy in product((-1, 0, 1), repeat=2)
+                      for index in self.cells.get((col + dx, row + dy), ()))
+        return sorted(item for item in candidates if item[0] <= span)
+
+    def attach(self, layer_index, xy, plate_only):
+        cfg = self.settings
+        top = self.layers[layer_index].bottom - cfg['contact_z_gap_mm']
+        neck = cfg['pin_support_head_width']
+        for distance, index in self.neighbours(xy):
+            trunk = self.pillars[index]
+            if trunk.tips >= cfg['pin_support_max_tips_per_pillar']:
+                continue
+            join = min(top - neck - distance, trunk.member.top - trunk.member.neck)
+            if join <= trunk.member.bottom or math.hypot(distance, top - neck - join) > cfg['pin_support_max_bridge_length']:
+                continue
+            branch = _Member(trunk.member.start, xy, join, top, neck)
+            if self.clear(branch):
+                trunk.tips += 1
+                self.members.append(branch)
+                return True
+
+        bottom = self.ground
+        for index in range(layer_index - 1, -1, -1):
+            if index % 64 == 0:
+                _check(self.cancelled)
+            if shapely.intersects_xy(self.layers[index].solid, *xy):
+                bottom = self.layers[index].top
+                break
+        shaft = _Member(xy, xy, bottom, top, neck, foot=bottom == self.ground)
+        if (shaft.foot or not plate_only) and self.clear(shaft):
+            self.add_pillar(shaft)
+            return True
+
+        reach = min(cfg['pin_support_max_bridge_length'] / math.sqrt(2), top - neck - self.zs[0])
+        if reach <= 0 or self.envelope is None:
+            return False
+        rings = min(8, max(1, math.ceil(reach / cfg['pin_support_pillar_diameter'])))
+        for ring in range(1, rings + 1):
+            distance = reach * ring / rings
+            join = top - neck - distance
+            for direction in range(12):
+                _check(self.cancelled)
+                angle = math.tau * direction / 12
+                root = (xy[0] + distance * math.cos(angle), xy[1] + distance * math.sin(angle))
+                if not shapely.intersects_xy(self.envelope, *root):
+                    continue
+                base = _Member(root, root, self.ground, join, contact=False, foot=True)
+                branch = _Member(root, xy, join, top, neck)
+                if self.clear(branch) and self.clear(base):
+                    self.add_pillar(base)
+                    self.members.append(branch)
+                    return True
+        return False
+
+    def add_pillar(self, shaft):
+        self.cells[self.cell(shaft.start)].append(len(self.pillars))
+        self.pillars.append(_Pillar(shaft))
+        self.members.append(shaft)
+
+    def brace(self):
+        cfg = self.settings
+        mode = cfg['pin_support_pillar_connection_mode']
+        if mode == 'none':
+            return
+        for index, pillar in enumerate(self.pillars):
+            _check(self.cancelled)
+            first = pillar.member
+            for distance, other in self.neighbours(first.start):
+                if other >= index or distance < cfg['pin_support_pillar_diameter']:
+                    continue
+                second = self.pillars[other].member
+                low = max(first.bottom, second.bottom) + cfg['pin_support_base_height']
+                high = min(first.top, second.top) - cfg['pin_support_head_width']
+                count = math.floor((high - low) / distance)
+                if count < 1:
+                    continue
+                crossed = mode == 'cross' or (mode == 'dynamic' and count >= 3)
+                start, end = first.start, second.start
+                for step in range(count):
+                    bottom = low + step * distance
+                    for source, target in ((start, end), (end, start)) if crossed else ((start, end),):
+                        member = _Member(source, target, bottom, bottom + distance, contact=False)
+                        if self.clear(member):
+                            self.members.append(member)
+                    start, end = end, start
+                break
+
+    def sections(self):
+        cfg = self.settings
+        shaft = cfg['pin_support_pillar_diameter'] / 2
+        tip = cfg['pin_support_head_front_diameter'] / 2
+        base = max(shaft, cfg['pin_support_base_diameter'] / 2)
+        if self.envelope is None or not self.members:
+            return {}
+        starts = defaultdict(list)
+        ends = defaultdict(list)
+        for number, member in enumerate(self.members):
+            indices = self.indices(member)
+            starts[indices.start].append(number)
+            ends[indices.stop].append(number)
+        active = {}
+        result = {}
+        for index, z in enumerate(self.zs):
+            _check(self.cancelled)
+            for number in ends[index]:
+                active.pop(number, None)
+            for number in starts[index]:
+                active[number] = self.members[number]
+            if not active:
+                continue
+            discs = []
+            for number, member in enumerate(active.values()):
+                if number % 128 == 0:
+                    _check(self.cancelled)
+                radius = shaft
+                if member.contact or member.foot:
+                    radius = _pin_radius(z, member.bottom, member.top + cfg['pin_support_head_penetration'],
+                                         shaft, base if member.foot else shaft, cfg['pin_support_base_height'],
+                                         tip, member.neck)
+                discs.append(Point(member.center(z)).buffer(radius, quad_segs=8))
+            added = shapely.union_all(discs).intersection(self.envelope).difference(self.keepout(index))
+            if not added.is_empty:
+                result[index] = added
+        return result
+
+
+def _plan(layers, settings, threshold, plate_only, cancelled):
+    routes = _Routes(layers, settings, cancelled)
+    contacts = sorted(_contacts(layers, settings, threshold, cancelled), key=lambda item: -item[0])
+    for index, xy in contacts:
+        _check(cancelled)
+        if routes.attach(index, xy, plate_only):
+            routes.accepted += 1
+        else:
+            routes.rejected += 1
+            height = layers[index].bottom
+            if routes.lowest_missed_z is None or height < routes.lowest_missed_z:
+                routes.lowest_missed_z = height
+    routes.brace()
+    return routes
+
+
+def _read_solid(layer, unit):
+    shapes = []
+    for island in layer.lslices():
+        shell = island.contour.as_array() * unit
+        holes = [hole.as_array() * unit for hole in island.holes]
+        shape = Polygon(shell, holes)
+        shapes.extend(_parts(shape if shape.is_valid else shapely.make_valid(shape), 'Polygon'))
+    return shapely.union_all(shapes)
+
+
+def _host_islands(shape, unit):
+    def ring(coords):
+        return np.rint(np.asarray(coords)[:-1] / unit).astype(np.int64)
+
+    return [orca.host.ExPolygon(ring(part.exterior.coords), [ring(hole.coords) for hole in part.interiors])
+            for part in _parts(shapely.set_precision(shape, unit), 'Polygon')]
+
+
+def _flag(value):
+    return str(value).strip().lower() in ('true', '1')
+
+
+class ResinPinSupports(orca.slicing.SlicingPipelineCapabilityBase):
+    def __init__(self):
+        super().__init__()
+        self._warnings = []
+
+    def get_name(self):
+        return 'Resin Pin Supports'
+
+    def get_default_config(self):
+        return _DEFAULTS.copy()
+
+    def has_config_ui(self):
+        return True
+
+    def get_config_ui(self):
+        return _config_html()
+
+    def on_lifecycle_event(self, event, ctx):
+        if event == orca.LifecycleEvent.SliceStarted:
+            self._warnings.clear()
+        elif event == orca.LifecycleEvent.SlicingJobComplete:
+            warnings, self._warnings = self._warnings, []
+            if warnings and ctx.code == orca.LifecycleEvtCode.Ok:
+                ui = orca.host.ui
+                ui.push_notification(ui.NotificationLevel.WarningNotificationLevel, '\n'.join(warnings))
+
+    def execute(self, ctx):
+        if ctx.step != orca.slicing.Step.posSlice or ctx.object is None:
+            return orca.ExecutionResult.success()
+        try:
+            return self._slice(ctx, _settings(self.get_config()))
+        except _Cancelled:
+            return orca.ExecutionResult.skipped('Pin generation cancelled')
+        except ValueError as error:
+            return orca.ExecutionResult.failure(orca.PluginResult.FatalError, f'Resin Pin Supports: {error}')
+
+    def _slice(self, ctx, settings):
+        obj = ctx.object
+        if settings['pin_support_density'] == 0:
+            return orca.ExecutionResult.skipped('Pin density is zero')
+        _check(ctx.cancelled)
+        if _flag(obj.config_value('enable_support')):
+            raise ValueError('Turn off native Enable support to avoid generating two sets of supports.')
+        model = obj.model_object()
+        if model.is_fdm_support_painted() or any(volume.is_support_modifier() for volume in model.volumes()):
+            raise ValueError('This port cannot apply painted support masks or enforcer/blocker volumes. '
+                             'Remove them or use native supports for this object.')
+        host_layers = obj.layers()
+        if len(host_layers) < 2:
+            return orca.ExecutionResult.success()
+        if abs(host_layers[0].print_z - host_layers[0].height) > 1e-5:
+            raise ValueError('This port needs an object layer on the bed; rafts and elevated objects are unsupported.')
+        unit = orca.slicing.unscale(1)
+        layers = []
+        for layer in host_layers:
+            _check(ctx.cancelled)
+            layers.append(_Slice(layer.print_z - layer.height, layer.print_z, _read_solid(layer, unit)))
+        threshold = float(obj.config_value('support_threshold_angle') or 0)
+        routes = _plan(layers, settings, threshold, _flag(obj.config_value('support_on_build_plate_only')), ctx.cancelled)
+        warning = ''
+        if routes.rejected:
+            missing = (f'{routes.rejected} of {routes.accepted + routes.rejected} contacts could not be routed. '
+                       f'Lowest missed underside: Z {routes.lowest_missed_z:.2f} mm.')
+            if not routes.accepted or settings['require_all_contacts']:
+                raise ValueError(f'{missing} No pins applied. Reorient or adjust the support settings.')
+            warning = (f'Resin Pin Supports: incomplete coverage. {missing} Remaining pins were generated; '
+                       'inspect the unsupported areas in Preview before printing.')
+        sections = routes.sections()
+        if not sections:
+            if routes.accepted:
+                raise ValueError('Contacts were routed, but no printable pin contours remain.')
+            return orca.ExecutionResult.success('No pin supports required')
+        region_index = next((index for layer in host_layers for index, region in enumerate(layer.regions())
+                             if not region.slices.empty()), None)
+        pending = []
+        for index, shape in sections.items():
+            _check(ctx.cancelled)
+            layer = host_layers[index]
+            regions = layer.regions()
+            if region_index is None or region_index >= len(regions):
+                raise ValueError('No consistent print region for the pin material.')
+            islands = _host_islands(shape, unit)
+            if islands:
+                pending.append((layer, regions[region_index], islands))
+        _check(ctx.cancelled)
+        if not pending:
+            raise ValueError('No printable pin contours remain at the slicer coordinate precision.')
+        for layer, region, islands in pending:
+            region.slices.append(islands, orca.host.SurfaceType.stInternal)
+            layer.make_slices()
+        summary = f'{routes.accepted} contacts, {len(routes.pillars)} pillars, {len(pending)} layers with pins'
+        if warning:
+            self._warnings.append(warning)
+            summary += f'. {warning}'
+        return orca.ExecutionResult.success(summary)
+
+
+@orca.plugin
+class ResinPinPackage(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(ResinPinSupports)
