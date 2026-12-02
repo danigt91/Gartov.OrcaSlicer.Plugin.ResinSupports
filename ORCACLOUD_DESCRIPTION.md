@@ -16,28 +16,30 @@ Hover over each setting for its allowed values and default.
 Click **Save settings** to apply changes, then re-slice. For a process override, also click **Save preset** in OrcaSlicer to keep it. A process override takes precedence over global settings.
 **Load plugin defaults** fills the form without saving; **Restore inherited settings** clears the process override. Save the process preset again to keep that reset.
 
-## SEPARATE PART EXPORT
-**Export pins as a separate part** is off by default, so pins are added directly to the sliced model. To export instead, enable it and enter an absolute **3MF export path** to a new `.3mf` file in an existing folder. Save settings, then slice. Allow write access to the export file or folder if OrcaSlicer prompts. Existing files are never overwritten.
+| Setting | Default | Allowed values | What it changes |
+| --- | --- | --- | --- |
+| Contact density | 100% | 0 to 500% | Higher density, smaller nozzles, and thinner layers sample more candidate contacts, subject to minimum spacing. Set to 0 to disable the generator. |
+| Minimum contact spacing | 1.5 mm | 0 to 20 mm | Minimum 3D distance between sampled contacts. Increase it to reduce crowding. |
+| Tip diameter | 0.5 mm | 0.1 to 5 mm | Nominal width at the tip. It must not exceed pillar diameter. |
+| Taper length | 1.0 mm | 0 to 20 mm | Height over which the pillar narrows toward the tip. Set to 0 for no tip taper. |
+| Tip penetration | 0.3 mm | 0 to 5 mm | Extends the virtual tip upward, which can widen the final printed section without adding material inside the model. |
+| Pillar diameter | 1.4 mm | 0.2 to 10 mm | Sets shaft and brace thickness. Keep this at least as large as tip diameter. |
+| Foot diameter | 8.0 mm | 0 to 30 mm | Sets the widest part of a bed-anchored pillar's base. |
+| Foot height | 1.0 mm | 0 to 10 mm | Sets how far up a flared foot tapers to pillar diameter. Set to 0 to disable the flare. |
+| Maximum branch length | 10.0 mm | 0 to 100 mm | Limits angled routes and brace reach. Set to 0 to disable angled routing and bracing. |
+| Maximum tips per pillar | 8 | Whole numbers from 1 to 50 | Limits how many contacts can share a pillar. |
+| Vertical contact gap | 0.0 mm | 0 to 5 mm | Requested separation below the overhang. It rounds up to available layer boundaries. |
+| Side clearance | 0.2 mm | 0 to 5 mm | Lateral space between pins and the model. |
+| Pillar bracing | Cross | Cross, Zigzag, Dynamic, None | Cross adds both diagonals; Zigzag alternates one diagonal; Dynamic switches to Cross with enough spans; None adds no braces. |
+| Require all contacts to be supported | Off | Off, On | Off keeps reachable pins and reports missed contacts. On stops the slice if any requested contact cannot be routed. Check Preview before printing. |
+
+### SEPARATE PART EXPORT
+
+| Setting | Default | Allowed values | What it changes |
+| --- | --- | --- | --- |
+| Export pins as a separate part | Off | Off, On | Off adds pins directly to the sliced model. On writes the model and pins as two selectable parts in one 3MF. |
+| 3MF export path | Blank | Absolute path to a new `.3mf` file when export is on | Required only when export is on. A saved path does not turn on export. |
+
+Save settings and slice. Allow write access to the export file or folder if OrcaSlicer prompts. Existing files are never overwritten.
 
 Import the exported 3MF to work with the model and pins as two selectable parts. Export requires one object with one model part and one instance, on a non-belt printer, without a raft or support modifiers. Turn the option off to return to inline pins; the saved path is ignored while export is off.
-
-#### CONTACTS
-Contact density controls how many points are sampled (0 disables pins);
-**Minimum contact spacing** prevents crowding;
-**Tip diameter** controls the contact size and must not exceed the pillar diameter;
-**Taper length** controls how gradually the tip narrows;
-**Tip penetration** can widen the final printed section without adding material inside the model.
-
-#### PILLARS AND FEET
-**Pillar diameter** sets shaft and brace thickness;
-**Foot diameter and Foot height** set the width and taper height of the flare on bed-anchored pillars.
-
-#### ROUTING
-**Maximum branch length** limits angled routes and brace reach (0 disables both);
-**Maximum tips per pillar** limits how many contacts share a pillar;
-**Vertical contact gap** leaves space below the overhang in whole printable layers;
-**Side clearance** leaves lateral space around the model.
-#### BRACING AND COVERAGE
-Choose Cross, Zigzag, Dynamic, or None.
-Require all contacts to be supported stops slicing if any requested contact cannot be routed.
-With it off, reachable pins are kept and missed contacts are reported; if every requested contact is missed, slicing stops either way. Check Preview before printing.
