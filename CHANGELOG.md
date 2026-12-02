@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.0] - 2026-12-02
+
+### Added
+
+- Opt-in [custom overhang threshold](README.md#overhang-threshold). Set a plugin-specific angle globally or per process preset while keeping native supports off. Existing configurations continue to use OrcaSlicer's **Threshold angle** by default.
+
 ## [1.2.0] - 2026-12-02
 
 ### Changed

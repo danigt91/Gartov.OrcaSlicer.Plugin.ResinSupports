@@ -8,7 +8,7 @@
 
 1. In **Plugins > Browse plugins > Install local plugin**, choose [resin_supports_port.py](resin_supports_port.py). Activate the package and enable **Resin Supports**. On first load Orca installs NumPy, Shapely, and Manifold3D; allow network access for the package installer if needed.
 2. In your process settings, search for **Slicing Pipeline Plugin** and add **Resin Supports**. Leave native **Enable support** off and remove any other support-generating pipeline plugin from this process. Do not select the G-code post-processing picker.
-3. Use **Plugins > Config > Resin Supports** for global values, or **Process > Plugin Configuration > Configure** for a preset override. In the HTML form, **Save settings** applies your edits. **Load plugin defaults** fills the form without saving; **Restore inherited settings** asks Orca to clear the override. The plugin also reads the object's Orca **Threshold angle** and **On build plate only** settings. A zero angle uses the fork's 30-degree fallback.
+3. Use **Plugins > Config > Resin Supports** for global values, or **Process > Plugin Configuration > Configure** for a preset override. In the HTML form, **Save settings** applies your edits. **Load plugin defaults** fills the form without saving; **Restore inherited settings** asks Orca to clear the override. See [Overhang threshold](#overhang-threshold) to set a custom angle without enabling native supports. The plugin also reads Orca's **On build plate only** setting.
 4. Slice a small overhang without a raft. In **Preview**, inspect ordinary **Outer wall** paths at the first layer, the pillar junctions and immediately below the overhang. To compare against stock slicing, remove the capability from the process picker and re-slice.
 
 **Upgrading to 1.1.0:** Use **Install local plugin** again, choose the updated file, and confirm replacement. Existing pin settings carry over. **Export pins as a separate part** is off by default, so pins are still generated directly in the slice even if an export path is saved.
@@ -56,10 +56,18 @@ Hover over a setting's label or control for its range, default, and effect. Star
 | Maximum tips per pillar | 8 | Whole numbers from 1 to 50 | Limits how many contacts can share a pillar, including its own tip if it has one. Lower values can create more independent pillars. |
 | Vertical contact gap | 0.0 mm | 0 to 5 mm | Requested separation below the overhang. It rounds up to available layer boundaries. Zero requests touching tips; a larger gap may ease removal but can leave no room for a pin under low overhangs. |
 | Side clearance | 0.2 mm | 0 to 5 mm | Lateral space between pins and the model. Increasing it can narrow pins or block routes. Zero removes the extra clearance, but overlapping model material is still excluded. |
+| Override Orca threshold angle | Off | Off, On | Off uses OrcaSlicer's **Threshold angle**. On uses the custom angle below instead. |
+| Custom threshold angle | 30° | 1 to 89° | Overhang threshold used when the override is on. The default value is ignored while the override is off. |
 | Pillar bracing | Cross | Cross, Zigzag, Dynamic, None | Cross adds both diagonals; Zigzag alternates a single diagonal; Dynamic switches to Cross when at least three spans fit; None adds no braces. Braces that hit the model are skipped. |
 | Require all contacts to be supported | Off | Off, On | Off keeps reachable pins and warns about missed contacts. On stops the slice before applying pins if any requested contact cannot be routed. If all requested contacts are missed, the slice stops in either mode. |
 | Export pins as a separate part | Off | Off, On | Off adds pins directly to the sliced model part. On writes the model and pins as two selectable parts in one 3MF instead. |
 | 3MF export path | Blank | Absolute path to a new `.3mf` file when export is on | Required only when export is on. A saved path does not turn on export. |
+
+### Overhang threshold
+
+In the plugin configuration, open **Overhangs**, turn on **Override Orca threshold angle**, and enter a **Custom threshold angle** from 1° to 89°. Lower angles generally identify more areas for support. Click **Save settings** and re-slice with native **Enable support** still off. For a process override, also save the process preset to keep the change.
+
+With the override off (the default), the plugin uses OrcaSlicer's **Threshold angle** for the object. If Orca's angle is zero or unset, the plugin falls back to 30°.
 
 **Port limits:** The fork calls BambuStudio's native SLA solver and writes true support layers. The [Orca 2.5.3 bindings](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.3/src/slic3r/plugin/host/PluginHostSlicing.cpp) instead let this plugin append **object contours** before perimeters are generated. Pins use the first populated model region's material/settings, not a separate support filament or interface. The router is slice-based, not the native SLA mesh solver. Painted supports, enforcer/blocker volumes, rafts, and model lift are not supported. Placement is checked against the current object, not neighboring objects or the printer bed. Thin tips may disappear with a coarse line width; verify Preview before printing.
 

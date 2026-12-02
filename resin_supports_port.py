@@ -4,9 +4,9 @@
 #
 # [tool.orcaslicer.plugin]
 # name = "Resin Supports"
-# description = "Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3. INSTALL: Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Supports. Allow Orca to install NumPy, Shapely, and Manifold3D if prompted. USE: In Process settings, add Resin Supports under Slicing Pipeline Plugin (not G-code post-processing). Turn native Enable support off. Start with one overhanging model on the bed without a raft. Slice the plate and check Preview under model wall line types, not Support. Pins use the model's filament and extrusion settings. CONFIGURE: Open Plugins > Config > Resin Supports for global settings, or Process > Plugin Configuration > Configure for a process override. Hover over each setting for its allowed values and default. Click Save settings, then re-slice. For a process override, also click Save preset in OrcaSlicer to keep it. Load plugin defaults fills the form without saving; Restore inherited settings clears the override. SEPARATE PART EXPORT: Export pins as a separate part is off by default. To export the model and pins as two selectable parts in one 3MF, enable it and set 3MF export path to an absolute path for a new .3mf file in an existing folder. Save settings, then slice. Allow write access if OrcaSlicer prompts. Existing files are never overwritten. When export is off, the path is ignored and pins are added directly to the slice. Export requires one object, one model part, one instance, and a non-belt printer without raft or support modifiers. Source and full guide: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports"
+# description = "Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3. INSTALL: Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Supports. Allow Orca to install NumPy, Shapely, and Manifold3D if prompted. USE: In Process settings, add Resin Supports under Slicing Pipeline Plugin (not G-code post-processing). Turn native Enable support off. Start with one overhanging model on the bed without a raft. Slice the plate and check Preview under model wall line types, not Support. Pins use the model's filament and extrusion settings. CONFIGURE: Open Plugins > Config > Resin Supports for global settings, or Process > Plugin Configuration > Configure for a process override. Hover over each setting for its allowed values and default. Under Overhangs, enable Override Orca threshold angle to set a custom angle from 1 to 89 degrees; otherwise the plugin uses OrcaSlicer's Threshold angle. Click Save settings, then re-slice. For a process override, also click Save preset in OrcaSlicer to keep it. Load plugin defaults fills the form without saving; Restore inherited settings clears the override. SEPARATE PART EXPORT: Export pins as a separate part is off by default. To export the model and pins as two selectable parts in one 3MF, enable it and set 3MF export path to an absolute path for a new .3mf file in an existing folder. Save settings, then slice. Allow write access if OrcaSlicer prompts. Existing files are never overwritten. When export is off, the path is ignored and pins are added directly to the slice. Export requires one object, one model part, one instance, and a non-belt printer without raft or support modifiers. Source and full guide: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports"
 # author = "Gartov"
-# version = "1.2.0"
+# version = "1.3.0"
 # type = "slicing-pipeline"
 # ///
 """Resin Supports for OrcaSlicer 2.5.3.
@@ -51,11 +51,13 @@ _NUMBERS = {
     "pin_support_minimal_distance": (1.5, 0, 20),
     "pin_support_max_bridge_length": (10.0, 0, 100),
     "pin_support_max_tips_per_pillar": (8, 1, 50),
+    "custom_threshold_angle": (30, 1, 89),
     "contact_z_gap_mm": (0.0, 0, 5),
     "side_clearance_mm": (0.2, 0, 5),
 }
 _DEFAULTS = {key: limits[0] for key, limits in _NUMBERS.items()}
 _DEFAULTS["pin_support_pillar_connection_mode"] = "cross"
+_DEFAULTS["use_custom_threshold_angle"] = False
 _DEFAULTS["require_all_contacts"] = False
 _DEFAULTS["export_separate_parts"] = False
 _DEFAULTS["separate_part_3mf_path"] = ""
@@ -74,6 +76,7 @@ _NUMBER_HELP = {
     'pin_support_base_height': 'Vertical distance over which a bed-anchored foot tapers down to the pillar diameter. Zero disables the foot flare. Pillars anchored to the model have no flared foot.',
     'pin_support_max_bridge_length': 'Limits angled contact-to-pillar routes and the distance between pillars that can be braced. Zero disables angled routing and bracing, leaving vertical pillars only.',
     'pin_support_max_tips_per_pillar': 'Maximum number of contacts assigned to a pillar, counting its original contact if it has one. Use whole numbers. Lowering it can lead to more independent pillars.',
+    'custom_threshold_angle': 'Overhang angle used when the custom override is enabled. Otherwise the angle comes from OrcaSlicer.',
     'contact_z_gap_mm': 'Requested vertical separation between the support tip and the underside. The actual gap is rounded up to available layer boundaries. Zero requests touching tips; increasing the gap can make removal easier, but can leave low overhangs without room for a pin.',
     'side_clearance_mm': 'Horizontal clearance from the original model on each pin layer. Increasing it can narrow the pin or block a route near the part. Zero removes the extra clearance, but overlapping model material is still excluded.',
 }
@@ -107,10 +110,15 @@ def _config_html():
                                          ('pin_support_max_tips_per_pillar', 'Maximum tips per pillar', ''),
                                          ('contact_z_gap_mm', 'Vertical contact gap', 'mm'),
                                          ('side_clearance_mm', 'Side clearance', 'mm'))),
+                ('Overhangs', (('custom_threshold_angle', 'Custom threshold angle', 'deg'),)),
         )
         sections = []
         for title, fields in groups:
                 rows = []
+                if title == 'Overhangs':
+                        help_text = "Off (default): use OrcaSlicer's Threshold angle. On: use the custom threshold angle below."
+                        rows.append(f'<label title="{help_text}">Override Orca threshold angle'
+                                                f'<input type="checkbox" name="use_custom_threshold_angle" title="{help_text}"></label>')
                 for key, label, unit in fields:
                         default, minimum, maximum = _NUMBERS[key]
                         step = '1' if key == 'pin_support_max_tips_per_pillar' else 'any'
@@ -148,13 +156,15 @@ It comes with no warranty.</p>
 <script>const defaults=''' + json.dumps(_DEFAULTS) + ''';
 const form=document.querySelector('form'), statusText=document.querySelector('output'), api=window.orca;
 const exportParts=form.elements.namedItem('export_separate_parts'), exportPath=form.elements.namedItem('separate_part_3mf_path');
+const customThreshold=form.elements.namedItem('use_custom_threshold_angle'), customAngle=form.elements.namedItem('custom_threshold_angle');
 let pending=null, saveTimeout=null, readOnly=true;
 function show(values){for(const [key,fallback] of Object.entries(defaults)){
     const field=form.elements.namedItem(key), value=values[key] ?? fallback;
     if(field.type==='checkbox')field.checked=value;else field.value=value;
 }}
-function syncExportPath(){exportPath.disabled=readOnly || !exportParts.checked;exportPath.required=exportParts.checked;}
-function lock(locked){for(const field of form.querySelectorAll('input,select,button'))field.disabled=locked;syncExportPath();}
+function syncConditionalFields(){exportPath.disabled=readOnly || !exportParts.checked;exportPath.required=exportParts.checked;
+    customAngle.disabled=readOnly || !customThreshold.checked;}
+function lock(locked){for(const field of form.querySelectorAll('input,select,button'))field.disabled=locked;syncConditionalFields();}
 lock(true);
 api.onConfig(config=>{const values={...defaults,...config}, context=api.getContext();
     readOnly=!!context.readOnly;lock(readOnly);
@@ -164,13 +174,15 @@ api.onConfig(config=>{const values={...defaults,...config}, context=api.getConte
         if(!confirmed && !readOnly){statusText.textContent='OrcaSlicer did not return the submitted settings. Check the dialog for an error and try again.';return;}
         statusText.textContent=context.scope==='preset'?'Applied to the current process. Save the process preset in OrcaSlicer to keep these changes.':'Global settings saved.';
     }
-    show(values);syncExportPath();
+    show(values);syncConditionalFields();
     if(readOnly)statusText.textContent='Read-only configuration.';
 });
-form.oninput=()=>{syncExportPath();statusText.textContent='';};
+form.oninput=()=>{syncConditionalFields();statusText.textContent='';};
 document.querySelector('#save').onclick=()=>{
     if(readOnly)return;
     if(!form.reportValidity()){statusText.textContent='Check the highlighted field before saving.';return;}
+    if(customAngle.disabled && !(customAngle.valueAsNumber>=Number(customAngle.min) && customAngle.valueAsNumber<=Number(customAngle.max)))
+        customAngle.value=defaults.custom_threshold_angle;
     const values={};for(const key of Object.keys(defaults)){const field=form.elements.namedItem(key);
         values[key]=field.type==='checkbox'?field.checked:field.type==='number'?field.valueAsNumber:field.value;}
     if(values.pin_support_head_front_diameter>values.pin_support_pillar_diameter){statusText.textContent='Tip diameter must not exceed pillar diameter.';
@@ -179,7 +191,7 @@ document.querySelector('#save').onclick=()=>{
     saveTimeout=setTimeout(()=>{if(pending)statusText.textContent='Save not confirmed. Check the OrcaSlicer dialog for an error before closing.';},5000);
     api.saveConfig(values);
 };
-document.querySelector('#defaults').onclick=()=>{show(defaults);syncExportPath();statusText.textContent='Defaults loaded. Save settings to apply.';};
+document.querySelector('#defaults').onclick=()=>{show(defaults);syncConditionalFields();statusText.textContent='Defaults loaded. Save settings to apply.';};
 document.querySelector('#restore').onclick=()=>{clearTimeout(saveTimeout);pending=null;statusText.textContent='';api.restoreDefaults();};</script></body></html>'''
 
 
@@ -201,6 +213,10 @@ def _settings(raw):
     if mode not in ("cross", "zigzag", "dynamic", "none"):
         raise ValueError(f"{key} must be cross, zigzag, dynamic or none")
     settings[key] = mode
+    custom_threshold = values.get('use_custom_threshold_angle', settings['use_custom_threshold_angle'])
+    if not isinstance(custom_threshold, bool):
+        raise ValueError('use_custom_threshold_angle must be true or false')
+    settings['use_custom_threshold_angle'] = custom_threshold
     if settings["pin_support_head_front_diameter"] > settings["pin_support_pillar_diameter"]:
         raise ValueError("Contact tip must not be wider than the pillar")
     strict = values.get("require_all_contacts", settings["require_all_contacts"])
@@ -711,7 +727,10 @@ class ResinPinSupports(orca.slicing.SlicingPipelineCapabilityBase):
         for layer in host_layers:
             _check(ctx.cancelled)
             layers.append(_Slice(layer.print_z - layer.height, layer.print_z, _read_solid(layer, unit)))
-        threshold = float(obj.config_value('support_threshold_angle') or 0)
+        if settings['use_custom_threshold_angle']:
+            threshold = settings['custom_threshold_angle']
+        else:
+            threshold = float(obj.config_value('support_threshold_angle') or 0)
         nozzle = _nozzle_diameter(ctx.config_value('nozzle_diameter'))
         routes = _plan(layers, settings, threshold, _flag(obj.config_value('support_on_build_plate_only')),
                    ctx.cancelled, nozzle)

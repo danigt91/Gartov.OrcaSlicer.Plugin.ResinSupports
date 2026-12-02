@@ -16,6 +16,8 @@ Hover over each setting for its allowed values and default.
 Click **Save settings** to apply changes, then re-slice. For a process override, also click **Save preset** in OrcaSlicer to keep it. A process override takes precedence over global settings.
 **Load plugin defaults** fills the form without saving; **Restore inherited settings** clears the process override. Save the process preset again to keep that reset.
 
+Under **Overhangs**, turn on **Override Orca threshold angle** to set a custom angle while native **Enable support** stays off. With the override off, the plugin uses OrcaSlicer's **Threshold angle**, or 30° if Orca's angle is zero or unset.
+
 | Setting | Default | Allowed values | What it changes |
 | --- | --- | --- | --- |
 | Contact density | 100% | 0 to 500% | Higher density, smaller nozzles, and thinner layers sample more candidate contacts, subject to minimum spacing. Set to 0 to disable the generator. |
@@ -30,6 +32,8 @@ Click **Save settings** to apply changes, then re-slice. For a process override,
 | Maximum tips per pillar | 8 | Whole numbers from 1 to 50 | Limits how many contacts can share a pillar. |
 | Vertical contact gap | 0.0 mm | 0 to 5 mm | Requested separation below the overhang. It rounds up to available layer boundaries. |
 | Side clearance | 0.2 mm | 0 to 5 mm | Lateral space between pins and the model. |
+| Override Orca threshold angle | Off | Off, On | On uses the plugin's custom angle; off uses OrcaSlicer's threshold. |
+| Custom threshold angle | 30° | 1 to 89° | Overhang threshold when the override is on. Lower angles generally identify more areas for support. |
 | Pillar bracing | Cross | Cross, Zigzag, Dynamic, None | Cross adds both diagonals; Zigzag alternates one diagonal; Dynamic switches to Cross with enough spans; None adds no braces. |
 | Require all contacts to be supported | Off | Off, On | Off keeps reachable pins and reports missed contacts. On stops the slice if any requested contact cannot be routed. Check Preview before printing. |
 

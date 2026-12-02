@@ -279,6 +279,28 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(fields['pin_support_max_tips_per_pillar'][1]['step'], '1')
         self.assertEqual(fields['pin_support_pillar_connection_mode'][0], 'select')
         self.assertEqual(fields['require_all_contacts'][1]['type'], 'checkbox')
+        self.assertEqual(fields['use_custom_threshold_angle'][1]['type'], 'checkbox')
+
+    def test_custom_threshold_angle_override(self):
+        self.assertFalse(port._settings('{}')['use_custom_threshold_angle'])
+        with self.assertRaisesRegex(ValueError, 'use_custom_threshold_angle must be true or false'):
+            port._settings(json.dumps({'use_custom_threshold_angle': 1}))
+        with self.assertRaisesRegex(ValueError, 'custom_threshold_angle must be a number'):
+            port._settings(json.dumps({'custom_threshold_angle': 90}))
+
+        for orca_angle, settings, expected in (
+            ('42', {}, 42),
+            ('42', {'custom_threshold_angle': 18}, 42),
+            ('unavailable',
+                 {'use_custom_threshold_angle': True, 'custom_threshold_angle': 18}, 18)):
+            with self.subTest(settings=settings):
+                plugin, ctx, _, config = _coupon()
+                config['support_threshold_angle'] = orca_angle
+                plugin.get_config = lambda settings=settings: json.dumps(settings)
+                routes = SimpleNamespace(rejected=0, accepted=0, sections=lambda: [])
+                with patch.object(port, '_plan', return_value=routes) as plan:
+                    self.assertEqual(plugin.execute(ctx)[0], 'ok')
+                self.assertEqual(plan.call_args.args[2], expected)
 
     def test_partial_coverage_survives_and_warns_only_after_success(self):
         for strict, complete in ((False, 'ok'), (False, 'cancelled'), (True, 'error')):
