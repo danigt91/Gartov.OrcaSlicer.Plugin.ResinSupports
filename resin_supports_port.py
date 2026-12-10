@@ -6,7 +6,7 @@
 # name = "Resin Supports"
 # description = "Resin-style point supports for FDM overhangs in OrcaSlicer 2.5.3. INSTALL: Open Plugins > Browse plugins > Install local plugin, select the downloaded Python script, activate the package, and enable Resin Supports. Allow Orca to install NumPy, Shapely, and Manifold3D if prompted. USE: In Process settings, add Resin Supports under Slicing Pipeline Plugin (not G-code post-processing). Turn native Enable support off. Start with one overhanging model on the bed without a raft. Slice the plate and check Preview under model wall line types, not Support. Pins use the model's filament and extrusion settings. CONFIGURE: Open Plugins > Config > Resin Supports for global settings, or Process > Plugin Configuration > Configure for a process override. Hover over each setting for its allowed values and default. Under Overhangs, enable Override Orca threshold angle to set a custom angle from 1 to 89 degrees; otherwise the plugin uses OrcaSlicer's Threshold angle. Click Save settings, then re-slice. For a process override, also click Save preset in OrcaSlicer to keep it. Load plugin defaults fills the form without saving; Restore inherited settings clears the override. SEPARATE PART EXPORT: Export pins as a separate part is off by default. To export the model and pins as two selectable parts in one 3MF, enable it and set 3MF export path to an absolute path for a new .3mf file in an existing folder. Save settings, then slice. Allow write access if OrcaSlicer prompts. Existing files are never overwritten. When export is off, the path is ignored and pins are added directly to the slice. Export requires one object, one model part, one instance, and a non-belt printer without raft or support modifiers. Source and full guide: https://github.com/danigt91/Gartov.OrcaSlicer.Plugin.ResinSupports"
 # author = "Gartov"
-# version = "1.3.0"
+# version = "1.4.5"
 # type = "slicing-pipeline"
 # ///
 """Resin Supports for OrcaSlicer 2.5.3.
@@ -41,8 +41,8 @@ from shapely.geometry import LineString, Point, Polygon, box
 
 
 _NUMBERS = {
-    "pin_support_pillar_diameter": (1.4, 0.2, 10),
-    "pin_support_head_front_diameter": (0.5, 0.1, 5),
+    "pin_support_pillar_diameter": (1.8, 0.2, 10),
+    "pin_support_head_front_diameter": (0.2, 0.1, 5),
     "pin_support_head_penetration": (0.3, 0, 5),
     "pin_support_head_width": (1.0, 0, 20),
     "pin_support_base_diameter": (8.0, 0, 30),
@@ -61,17 +61,76 @@ _DEFAULTS["use_custom_threshold_angle"] = False
 _DEFAULTS["require_all_contacts"] = False
 _DEFAULTS["export_separate_parts"] = False
 _DEFAULTS["separate_part_3mf_path"] = ""
+_DEFAULTS["nozzle_profile"] = "0.4"
 
 _REFERENCE_NOZZLE = 0.4
 _REFERENCE_LAYER_HEIGHT = 0.2
 
+_NOZZLE_PROFILES = {
+    "0.2": {"pin_support_pillar_diameter": 0.96, "pin_support_head_front_diameter": 0.15,
+            "pin_support_base_diameter": 4.0, "pin_support_minimal_distance": 1.0,
+            "pin_support_max_bridge_length": 6.0, "side_clearance_mm": 0.1},
+    "0.4": {"pin_support_pillar_diameter": 1.3, "pin_support_head_front_diameter": 0.2,
+            "pin_support_base_diameter": 8.0, "pin_support_minimal_distance": 1.5,
+            "pin_support_max_bridge_length": 10.0, "side_clearance_mm": 0.2},
+    "0.6": {"pin_support_pillar_diameter": 1.8, "pin_support_head_front_diameter": 0.25,
+            "pin_support_base_diameter": 11.0, "pin_support_minimal_distance": 2.0,
+            "pin_support_max_bridge_length": 14.0, "side_clearance_mm": 0.3},
+    "0.8": {"pin_support_pillar_diameter": 2.3, "pin_support_head_front_diameter": 0.3,
+            "pin_support_base_diameter": 14.0, "pin_support_minimal_distance": 2.5,
+            "pin_support_max_bridge_length": 18.0, "side_clearance_mm": 0.4},
+}
+# Each profile's pillar diameter is sized so the trunk prints exactly two wall
+# loops for its nozzle size (2 x extrusion width + 1 x extrusion gap). The
+# diameter is kept at that minimum so the two loops sit adjacent and the trunk
+# has no hole in the middle. Bigger nozzles keep the same loop count; only the
+# loop width grows.
+_MIN_WALLS = 2
+# Extrusion width per nozzle size, used to size the pillar diameters.
+# OrcaSlicer's default extrusion width is ~1.12x the nozzle diameter.
+_NOZZLE_EXTRUSION_WIDTH = {"0.2": 0.24, "0.4": 0.46, "0.6": 0.68, "0.8": 0.9}
+# Extrusion gap per nozzle size (~10% of the width). Two adjacent wall loops are
+# spaced one extrusion width plus one gap apart, so a trunk needs an extra gap
+# beyond two widths to actually print two separate loops.
+_NOZZLE_EXTRUSION_GAP = {"0.2": 0.04, "0.4": 0.05, "0.6": 0.06, "0.8": 0.08}
+
+
+def _min_pillar_diameter(nozzle: str) -> float:
+    """Smallest pillar diameter that still prints at least _MIN_WALLS walls."""
+    width = _NOZZLE_EXTRUSION_WIDTH.get(nozzle, float(nozzle))
+    gap = _NOZZLE_EXTRUSION_GAP.get(nozzle, width * 0.1)
+    return round(_MIN_WALLS * width + (_MIN_WALLS - 1) * gap, 2)
+_NOZZLE_KEYS = ("pin_support_pillar_diameter", "pin_support_head_front_diameter",
+                "pin_support_base_diameter", "pin_support_minimal_distance",
+                "pin_support_max_bridge_length", "side_clearance_mm")
+_NOZZLE_HELP = {
+    "0.2": "Fine pins for a 0.2 mm nozzle: 0.96 mm pillars, 0.15 mm tips, 4 mm feet, 1.0 mm spacing, 6 mm branches, 0.1 mm clearance.",
+    "0.4": "Default: standard pins for a 0.4 mm nozzle: 1.3 mm pillars, 0.2 mm tips, 8 mm feet, 1.5 mm spacing, 10 mm branches, 0.2 mm clearance.",
+    "0.6": "Sturdy pins for a 0.6 mm nozzle: 1.8 mm pillars, 0.25 mm tips, 11 mm feet, 2.0 mm spacing, 14 mm branches, 0.3 mm clearance.",
+    "0.8": "Heavy pins for a 0.8 mm nozzle: 2.3 mm pillars, 0.3 mm tips, 14 mm feet, 2.5 mm spacing, 18 mm branches, 0.4 mm clearance.",
+}
+
+
+def _nozzle_profile_values(name):
+    """Pin geometry defaults for a nozzle profile; unknown names resolve to the reference 0.4 mm set."""
+    profile = _NOZZLE_PROFILES.get(name, _NOZZLE_PROFILES["0.4"])
+    return {key: profile[key] for key in _NOZZLE_KEYS}
+
+
+def _resolve_nozzle(name, configured):
+    """Map a nozzle profile name to the diameter used for density scaling."""
+    if name in _NOZZLE_PROFILES:
+        return float(name)
+    return _nozzle_diameter(configured)
+
 _NUMBER_HELP = {
     'pin_support_density': 'Controls how closely candidate contacts are sampled. Smaller nozzles and thinner layers sample more densely, relative to a 0.4 mm nozzle and 0.20 mm layer. Minimum contact spacing still applies. Zero disables pin generation.',
+    'nozzle_profile': 'Selects a preset of pin geometry defaults for a nozzle size. Default: 0.4. Changing the profile fills the geometry fields with that preset; you can still edit them afterwards.',
     'pin_support_minimal_distance': 'Minimum 3D distance between sampled contacts. Raise it to prevent crowding; lowering it allows closer contacts but does not override the density limit.',
-    'pin_support_head_front_diameter': 'Nominal diameter at the narrow end of a support tip. It must not exceed the pillar diameter. A smaller tip may be easier to remove, but can disappear in Preview if too narrow for the extrusion width.',
+    'pin_support_head_front_diameter': 'Nominal diameter at the narrow end of a support tip. Keep it small so the contact with the model is a point and leaves as little mark as possible. It must not exceed the pillar diameter. A tip narrower than the extrusion width may disappear in Preview.',
     'pin_support_head_width': 'Vertical length of the taper below the contact. Longer tapers narrow more gradually and leave less vertical room for angled branches. Zero disables the tip taper.',
     'pin_support_head_penetration': 'Extends the virtual tip upward, which can widen the last printed section of the taper. It does not close the vertical contact gap or add overlapping extrusion inside the model.',
-    'pin_support_pillar_diameter': 'Diameter of support shafts and diagonal braces. Wider pillars use more material and leave less room around the model. Keep this at least as large as the tip diameter.',
+    'pin_support_pillar_diameter': 'Diameter of support shafts and diagonal braces. Wider pillars use more material and leave less room around the model. Keep this at least as large as the tip diameter and at least two extrusion widths plus one extrusion gap wide so the trunk prints with at least two wall loops. The nozzle profile presets size it for exactly two loops.',
     'pin_support_base_diameter': 'Diameter of the flared foot on bed-anchored pillars. At or below the pillar diameter there is no flare. Nearby feet may merge; check the first layer in Preview.',
     'pin_support_base_height': 'Vertical distance over which a bed-anchored foot tapers down to the pillar diameter. Zero disables the foot flare. Pillars anchored to the model have no flared foot.',
     'pin_support_max_bridge_length': 'Limits angled contact-to-pillar routes and the distance between pillars that can be braced. Zero disables angled routing and bracing, leaving vertical pillars only.',
@@ -98,6 +157,7 @@ M138 188H197M138 209H197M138 230H197M138 251H197" stroke="#a96536" stroke-width=
 
 def _config_html():
         groups = (
+                ('Nozzle', (('nozzle_profile', 'Nozzle profile', ''),)),
                 ('Contacts', (('pin_support_density', 'Contact density', '%'),
                                             ('pin_support_minimal_distance', 'Minimum contact spacing', 'mm'),
                                             ('pin_support_head_front_diameter', 'Tip diameter', 'mm'),
@@ -119,7 +179,15 @@ def _config_html():
                         help_text = "Off (default): use OrcaSlicer's Threshold angle. On: use the custom threshold angle below."
                         rows.append(f'<label title="{help_text}">Override Orca threshold angle'
                                                 f'<input type="checkbox" name="use_custom_threshold_angle" title="{help_text}"></label>')
-                for key, label, unit in fields:
+                for field in fields:
+                        key, label, unit = field
+                        if key == 'nozzle_profile':
+                                options = ''.join(f'<option value="{name}">{name}</option>'
+                                                                  for name in _NOZZLE_PROFILES)
+                                help_text = escape(_NOZZLE_HELP['0.4'])
+                                rows.append(f'<label title="{help_text}"><span>{label}</span>'
+                                                                f'<select name="{key}" title="{help_text}">{options}</select></label>')
+                                continue
                         default, minimum, maximum = _NUMBERS[key]
                         step = '1' if key == 'pin_support_max_tips_per_pillar' else 'any'
                         suffix = unit if unit == '%' else f' {unit}' if unit else ''
@@ -154,9 +222,11 @@ output{display:block;margin:.5rem 0}output:empty{display:none}</style></head><bo
 You may redistribute this plugin under the <a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU AGPL v3</a>.
 It comes with no warranty.</p>
 <script>const defaults=''' + json.dumps(_DEFAULTS) + ''';
+const profiles=''' + json.dumps(_NOZZLE_PROFILES) + ''';
 const form=document.querySelector('form'), statusText=document.querySelector('output'), api=window.orca;
 const exportParts=form.elements.namedItem('export_separate_parts'), exportPath=form.elements.namedItem('separate_part_3mf_path');
 const customThreshold=form.elements.namedItem('use_custom_threshold_angle'), customAngle=form.elements.namedItem('custom_threshold_angle');
+const nozzleProfile=form.elements.namedItem('nozzle_profile');
 let pending=null, saveTimeout=null, readOnly=true;
 function show(values){for(const [key,fallback] of Object.entries(defaults)){
     const field=form.elements.namedItem(key), value=values[key] ?? fallback;
@@ -164,6 +234,9 @@ function show(values){for(const [key,fallback] of Object.entries(defaults)){
 }}
 function syncConditionalFields(){exportPath.disabled=readOnly || !exportParts.checked;exportPath.required=exportParts.checked;
     customAngle.disabled=readOnly || !customThreshold.checked;}
+function applyNozzleProfile(){const profile=profiles[nozzleProfile.value];if(!profile)return;
+    for(const [key,value] of Object.entries(profile)){const field=form.elements.namedItem(key);if(field)field.value=value;}}
+nozzleProfile.onchange=()=>{applyNozzleProfile();statusText.textContent='Nozzle profile applied. Save settings to keep it.';};
 function lock(locked){for(const field of form.querySelectorAll('input,select,button'))field.disabled=locked;syncConditionalFields();}
 lock(true);
 api.onConfig(config=>{const values={...defaults,...config}, context=api.getContext();
@@ -187,11 +260,14 @@ document.querySelector('#save').onclick=()=>{
         values[key]=field.type==='checkbox'?field.checked:field.type==='number'?field.valueAsNumber:field.value;}
     if(values.pin_support_head_front_diameter>values.pin_support_pillar_diameter){statusText.textContent='Tip diameter must not exceed pillar diameter.';
         form.elements.namedItem('pin_support_head_front_diameter').focus();return;}
+    const minPillar=profiles[nozzleProfile.value]?.pin_support_pillar_diameter;
+    if(minPillar && values.pin_support_pillar_diameter<minPillar){statusText.textContent='Pillar diameter must be at least '+minPillar+' mm for the '+nozzleProfile.value+' mm nozzle profile so the trunk prints with at least two wall loops.';
+        form.elements.namedItem('pin_support_pillar_diameter').focus();return;}
     clearTimeout(saveTimeout);pending=values;statusText.textContent='Saving...';
     saveTimeout=setTimeout(()=>{if(pending)statusText.textContent='Save not confirmed. Check the OrcaSlicer dialog for an error before closing.';},5000);
     api.saveConfig(values);
 };
-document.querySelector('#defaults').onclick=()=>{show(defaults);syncConditionalFields();statusText.textContent='Defaults loaded. Save settings to apply.';};
+document.querySelector('#defaults').onclick=()=>{show(defaults);applyNozzleProfile();syncConditionalFields();statusText.textContent='Defaults loaded. Save settings to apply.';};
 document.querySelector('#restore').onclick=()=>{clearTimeout(saveTimeout);pending=null;statusText.textContent='';api.restoreDefaults();};</script></body></html>'''
 
 
@@ -200,8 +276,13 @@ def _settings(raw):
     if not isinstance(values, dict):
         raise ValueError("Pin configuration must be a JSON object")
     settings = _DEFAULTS.copy()
+    key = "nozzle_profile"
+    profile = values.get(key, settings[key])
+    if profile not in _NOZZLE_PROFILES:
+        raise ValueError(f"{key} must be 0.2, 0.4, 0.6 or 0.8")
+    settings[key] = profile
     for key, (default, low, high) in _NUMBERS.items():
-        value = values.get(key, default)
+        value = values.get(key, _nozzle_profile_values(profile).get(key, default))
         if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
             raise ValueError(f"{key} must be a number from {low} to {high}")
         settings[key] = value
@@ -219,6 +300,11 @@ def _settings(raw):
     settings['use_custom_threshold_angle'] = custom_threshold
     if settings["pin_support_head_front_diameter"] > settings["pin_support_pillar_diameter"]:
         raise ValueError("Contact tip must not be wider than the pillar")
+    if profile in _NOZZLE_PROFILES:
+        minimum = _min_pillar_diameter(profile)
+        if settings["pin_support_pillar_diameter"] < minimum:
+            raise ValueError(f"Pillar diameter must be at least {minimum} mm for the {profile} mm nozzle profile "
+                             f"so the trunk prints with at least {_MIN_WALLS} wall loops")
     strict = values.get("require_all_contacts", settings["require_all_contacts"])
     if not isinstance(strict, bool):
         raise ValueError("require_all_contacts must be true or false")
@@ -731,7 +817,7 @@ class ResinPinSupports(orca.slicing.SlicingPipelineCapabilityBase):
             threshold = settings['custom_threshold_angle']
         else:
             threshold = float(obj.config_value('support_threshold_angle') or 0)
-        nozzle = _nozzle_diameter(ctx.config_value('nozzle_diameter'))
+        nozzle = _resolve_nozzle(settings['nozzle_profile'], ctx.config_value('nozzle_diameter'))
         routes = _plan(layers, settings, threshold, _flag(obj.config_value('support_on_build_plate_only')),
                    ctx.cancelled, nozzle)
         warning = ''
@@ -770,7 +856,7 @@ class ResinPinSupports(orca.slicing.SlicingPipelineCapabilityBase):
         if not pending:
             raise ValueError('No printable pin contours remain at the slicer coordinate precision.')
         for layer, region, islands in pending:
-            region.slices.append(islands, orca.host.SurfaceType.stInternal)
+            region.slices.append(islands, orca.host.SurfaceType.stPerimeter)
             layer.make_slices()
         summary = f'{routes.accepted} contacts, {len(routes.pillars)} pillars, {len(pending)} layers with pins'
         if warning:

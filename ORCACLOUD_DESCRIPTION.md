@@ -20,12 +20,13 @@ Under **Overhangs**, turn on **Override Orca threshold angle** to set a custom a
 
 | Setting | Default | Allowed values | What it changes |
 | --- | --- | --- | --- |
+| Nozzle profile | 0.4 | 0.2, 0.4, 0.6, 0.8 | Fills the geometry fields with a preset tuned for a nozzle size. |
 | Contact density | 100% | 0 to 500% | Higher density, smaller nozzles, and thinner layers sample more candidate contacts, subject to minimum spacing. Set to 0 to disable the generator. |
 | Minimum contact spacing | 1.5 mm | 0 to 20 mm | Minimum 3D distance between sampled contacts. Increase it to reduce crowding. |
 | Tip diameter | 0.5 mm | 0.1 to 5 mm | Nominal width at the tip. It must not exceed pillar diameter. |
 | Taper length | 1.0 mm | 0 to 20 mm | Height over which the pillar narrows toward the tip. Set to 0 for no tip taper. |
 | Tip penetration | 0.3 mm | 0 to 5 mm | Extends the virtual tip upward, which can widen the final printed section without adding material inside the model. |
-| Pillar diameter | 1.4 mm | 0.2 to 10 mm | Sets shaft and brace thickness. Keep this at least as large as tip diameter. |
+| Pillar diameter | 1.3 mm | 0.2 to 10 mm | Sets shaft and brace thickness. Keep this at least as large as tip diameter and at least two extrusion widths plus one extrusion gap wide so the trunk prints with at least two wall loops. |
 | Foot diameter | 8.0 mm | 0 to 30 mm | Sets the widest part of a bed-anchored pillar's base. |
 | Foot height | 1.0 mm | 0 to 10 mm | Sets how far up a flared foot tapers to pillar diameter. Set to 0 to disable the flare. |
 | Maximum branch length | 10.0 mm | 0 to 100 mm | Limits angled routes and brace reach. Set to 0 to disable angled routing and bracing. |

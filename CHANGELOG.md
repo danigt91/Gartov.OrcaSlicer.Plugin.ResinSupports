@@ -1,5 +1,46 @@
 # Changelog
 
+## [1.4.5] - 2026-12-10
+
+### Changed
+
+- Support tips are even pointier so the contact with the model is as small as possible. The default tip diameter is now 0.2 mm (down from 0.3 mm), and each nozzle profile preset uses a narrower tip: 0.15 mm for 0.2 mm nozzles, 0.2 mm for 0.4 mm, 0.25 mm for 0.6 mm, and 0.3 mm for 0.8 mm.
+
+## [1.4.4] - 2026-12-10
+
+### Changed
+
+- Further increased pillar diameters for 0.4, 0.6, and 0.8 mm nozzle profiles to ensure two wall loops print reliably: 1.3 mm for 0.4 mm nozzles, 1.8 mm for 0.6 mm, and 2.3 mm for 0.8 mm. The 0.2 mm profile remains at 0.96 mm. The default pillar diameter is now 1.3 mm.
+
+## [1.4.3] - 2026-12-10
+
+### Changed
+
+- Fixed single wall loop issue on 0.4, 0.6, and 0.8 mm nozzle profiles by raising the extrusion width estimates to match OrcaSlicer's actual defaults (~1.12× nozzle diameter). The pillar diameters are now: 0.96 mm for 0.2 mm nozzles, 1.06 mm for 0.4 mm, 1.48 mm for 0.6 mm, and 1.98 mm for 0.8 mm. The default pillar diameter is now 1.06 mm.
+
+## [1.4.2] - 2026-12-10
+
+### Changed
+
+- Support trunks are thinner so the two wall loops sit adjacent with no hole in the middle. Each nozzle profile's pillar diameter is now set to the two-wall minimum (two extrusion widths plus one extrusion gap): 0.88 mm for 0.2 mm nozzles, 0.95 mm for 0.4 mm, 1.32 mm for 0.6 mm, and 1.76 mm for 0.8 mm. The default pillar diameter is now 0.95 mm.
+
+## [1.4.1] - 2026-12-10
+
+### Changed
+
+- Support tips are pointier by default so the contact with the model is as small as possible and leaves less mark. The default tip diameter is now 0.3 mm (down from 0.5 mm), and each nozzle profile preset uses a narrower tip: 0.2 mm for 0.2 mm nozzles, 0.3 mm for 0.4 mm, 0.4 mm for 0.6 mm, and 0.5 mm for 0.8 mm.
+
+## [1.4.0] - 2026-12-10
+
+### Added
+
+- Nozzle profile presets (0.2, 0.4, 0.6, 0.8 mm) in the settings panel. Selecting a size fills pillar diameter, tip diameter, foot diameter, minimum contact spacing, maximum branch length, and side clearance with a tuned preset. 0.4 is the default profile.
+- Each nozzle profile's pillar diameter is sized so the trunk prints with exactly two wall loops for its nozzle size (two extrusion widths plus one extrusion gap), making the supports more resistant and stable without extra loops for bigger nozzles. With a profile selected, the pillar diameter cannot be saved below that two-wall minimum. The default pillar diameter is now 1.8 mm (up from 1.4 mm) to guarantee two wall loops with a 0.4 mm nozzle.
+
+### Changed
+
+- Pin contours are now emitted as perimeter walls (`stPerimeter`) instead of sparse infill (`stInternal`). This ensures the slicer treats the trunk as an area covered by walls, so the pillars print with the configured number of wall loops instead of a single infill loop.
+
 ## [1.3.0] - 2026-12-02
 
 ### Added

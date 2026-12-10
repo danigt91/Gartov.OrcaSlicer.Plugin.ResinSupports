@@ -67,6 +67,45 @@ class ContactTests(unittest.TestCase):
         self.assertEqual(port._nozzle_diameter('0,nan'), 0.4)
         self.assertEqual(port._nozzle_diameter(None), 0.4)
 
+    def test_nozzle_profiles_scale_pin_geometry(self):
+        self.assertEqual(port._DEFAULTS['nozzle_profile'], '0.4')
+        for name, expected in (('0.2', 0.96), ('0.4', 1.3), ('0.6', 1.8), ('0.8', 2.3)):
+            with self.subTest(profile=name):
+                settings = port._settings(json.dumps({'nozzle_profile': name}))
+                self.assertEqual(settings['pin_support_pillar_diameter'], expected)
+                self.assertLessEqual(settings['pin_support_head_front_diameter'], expected)
+        default = port._settings('{}')
+        self.assertEqual(default['pin_support_pillar_diameter'], port._NOZZLE_PROFILES['0.4']['pin_support_pillar_diameter'])
+        with self.assertRaisesRegex(ValueError, 'nozzle_profile must be 0.2, 0.4, 0.6 or 0.8'):
+            port._settings(json.dumps({'nozzle_profile': '0.5'}))
+        with self.assertRaisesRegex(ValueError, 'nozzle_profile must be 0.2, 0.4, 0.6 or 0.8'):
+            port._settings(json.dumps({'nozzle_profile': 'auto'}))
+        explicit = port._settings(json.dumps({'nozzle_profile': '0.6', 'pin_support_pillar_diameter': 3.0}))
+        self.assertEqual(explicit['pin_support_pillar_diameter'], 3.0)
+
+    def test_nozzle_profiles_keep_at_least_two_walls_in_the_trunk(self):
+        for name in port._NOZZLE_PROFILES:
+            with self.subTest(profile=name):
+                minimum = port._min_pillar_diameter(name)
+                self.assertGreaterEqual(port._NOZZLE_PROFILES[name]['pin_support_pillar_diameter'], minimum)
+                self.assertGreaterEqual(minimum, port._MIN_WALLS * port._NOZZLE_EXTRUSION_WIDTH[name]
+                                        + (port._MIN_WALLS - 1) * port._NOZZLE_EXTRUSION_GAP[name] - 1e-9)
+        with self.assertRaisesRegex(ValueError, 'Pillar diameter must be at least 0.52 mm for the 0.2 mm nozzle profile'):
+            port._settings(json.dumps({'nozzle_profile': '0.2', 'pin_support_pillar_diameter': 0.5}))
+
+    def test_nozzle_profile_selects_density_reference(self):
+        stem = box(-2, -2, 0, 2)
+        cap = box(-2, -2, 12, 8)
+        layers = [port._Slice(0, 0.2, stem), port._Slice(0.2, 0.4, cap)]
+        fine = port._resolve_nozzle('0.2', '0.4')
+        coarse = port._resolve_nozzle('0.8', '0.4')
+        self.assertEqual(fine, 0.2)
+        self.assertEqual(coarse, 0.8)
+        self.assertEqual(port._resolve_nozzle('0.4', '0.4,0.2'), 0.4)
+        self.assertEqual(port._resolve_nozzle('unknown', None), 0.4)
+        self.assertGreater(len(list(port._contacts(layers, port._DEFAULTS, 30, lambda: False, fine))),
+                           len(list(port._contacts(layers, port._DEFAULTS, 30, lambda: False, coarse))))
+
     def test_fine_layers_keep_narrow_extension_contacts(self):
         stem = box(-2, -2, 0, 2)
         cap = stem.union(box(0, -2, 4, 2)).union(box(4, -0.15, 10, 0.15))
@@ -151,7 +190,7 @@ class _Island:
         self.holes = [_Ring(hole) for hole in holes]
 
 
-host.host = SimpleNamespace(ExPolygon=_Island, SurfaceType=SimpleNamespace(stInternal='internal'))
+host.host = SimpleNamespace(ExPolygon=_Island, SurfaceType=SimpleNamespace(stPerimeter='perimeter'))
 
 
 class _Layer:
@@ -170,7 +209,7 @@ class _Layer:
         return [self.region]
 
     def append(self, shapes, surface_type):
-        assert surface_type == 'internal'
+        assert surface_type == 'perimeter'
         self.added.extend(shapes)
 
     def make_slices(self):
@@ -280,6 +319,8 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(fields['pin_support_pillar_connection_mode'][0], 'select')
         self.assertEqual(fields['require_all_contacts'][1]['type'], 'checkbox')
         self.assertEqual(fields['use_custom_threshold_angle'][1]['type'], 'checkbox')
+        self.assertEqual(fields['nozzle_profile'][0], 'select')
+        self.assertEqual(fields['nozzle_profile'][1]['name'], 'nozzle_profile')
 
     def test_custom_threshold_angle_override(self):
         self.assertFalse(port._settings('{}')['use_custom_threshold_angle'])

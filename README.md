@@ -13,6 +13,8 @@
 
 **Upgrading to 1.1.0:** Use **Install local plugin** again, choose the updated file, and confirm replacement. Existing pin settings carry over. **Export pins as a separate part** is off by default, so pins are still generated directly in the slice even if an export path is saved.
 
+**Upgrading to 1.4.0:** Use **Install local plugin** again, choose the updated file, and confirm replacement. Existing pin settings carry over. The new **Nozzle profile** selector defaults to **0.4**, which matches the previous behavior; choose another size only if you want its tuned geometry preset.
+
 The settings panel includes the artwork in the Python file itself. OrcaSlicer 2.5.3 does not read a catalog thumbnail from a local `.py` install; [resin-supports.png](resin-supports.png) is available for a catalog submission and is not required for installation.
 
 **Catalog build (Windows x64):** Run `py -3.12 build.py` from the repository root. No extra Python packages are needed. Upload `dist/resin_supports_port_win_x86_64.py` as the plugin and `dist/resin-supports.png` as the catalog image. Include the [AGPLv3 license](LICENSE), also copied to `dist`, when distributing the plugin. Run the command again after a source change to refresh the upload files; `dist` is not tracked by Git.
@@ -40,16 +42,32 @@ The export preserves the relative geometry and sliced orientation, not the origi
 
 Hover over a setting's label or control for its range, default, and effect. Start with the defaults on a small overhang, then change one setting at a time: use density and spacing to tune the number of contact points, and use tip diameter and vertical gap to tune the contact with the part. **Save settings** and slice again after each change. Check the first layer for the feet and the layers just below the overhang for the tips. If Orca reports missed contacts, inspect those areas before printing; try reorienting the model or adjusting routing and clearance.
 
+### Nozzle profiles
+
+The **Nozzle profile** selector at the top of the settings panel fills the geometry fields with a preset tuned for a nozzle size:
+
+| Profile | Pillar diameter | Tip diameter | Foot diameter | Min. contact spacing | Max. branch length | Side clearance |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.2 mm | 0.96 mm | 0.15 mm | 4.0 mm | 1.0 mm | 6.0 mm | 0.1 mm |
+| 0.4 mm | 1.3 mm | 0.2 mm | 8.0 mm | 1.5 mm | 10.0 mm | 0.2 mm |
+| 0.6 mm | 1.8 mm | 0.25 mm | 11.0 mm | 2.0 mm | 14.0 mm | 0.3 mm |
+| 0.8 mm | 2.3 mm | 0.3 mm | 14.0 mm | 2.5 mm | 18.0 mm | 0.4 mm |
+
+Each profile's pillar diameter is sized so the trunk prints with exactly two wall loops for its nozzle size (two extrusion widths plus one extrusion gap), which keeps the supports more resistant and stable without adding extra loops for bigger nozzles. The diameter is kept at that minimum so the two loops sit adjacent and the trunk has no hole in the middle. When a profile is selected, the pillar diameter cannot be set below that two-wall minimum.
+
+**0.4** is the default profile. Choosing a size only fills the form; the fields stay editable, so you can fine-tune afterwards. **Save settings** and re-slice to apply.
+
 ![Resin Supports configuration panel in OrcaSlicer with the default settings shown](images/config.png)
 
 | Setting | Default | Allowed values | What it changes |
 | --- | --- | --- | --- |
+| Nozzle profile | 0.4 | 0.2, 0.4, 0.6, 0.8 | Fills the geometry fields with a preset tuned for a nozzle size: pillar diameter, tip diameter, foot diameter, minimum contact spacing, maximum branch length, and side clearance. Changing the profile only fills the form; edit the fields afterwards if needed, then save. |
 | Contact density | 100% | 0 to 500% | Higher density, smaller nozzles, and thinner layers sample more candidate contacts, subject to minimum spacing. The reference is a 0.4 mm nozzle and 0.20 mm layer. Sampling uses the actual height of each overhang layer and the smallest configured nozzle on multi-nozzle printers. Set to 0 to disable the generator without removing it from the process. |
 | Minimum contact spacing | 1.5 mm | 0 to 20 mm | Minimum 3D distance between sampled contacts. Increase it to reduce crowding. A value of 0 disables the minimum-distance check, but density still sets the sampling pitch. |
-| Tip diameter | 0.5 mm | 0.1 to 5 mm | Nominal width at the tip. It must not exceed pillar diameter. A smaller tip may be easier to remove, but a very narrow tip can disappear in Preview. |
+| Tip diameter | 0.2 mm | 0.1 to 5 mm | Nominal width at the tip. Keep it small so the contact with the model is a point and leaves as little mark as possible. It must not exceed pillar diameter. A tip narrower than the extrusion width can disappear in Preview. |
 | Taper length | 1.0 mm | 0 to 20 mm | Height over which the pillar narrows toward the tip. A longer taper is more gradual and leaves less room for angled branches. Set to 0 for no tip taper. |
 | Tip penetration | 0.3 mm | 0 to 5 mm | Extends the virtual tip upward, which can widen the final printed section. It does not erase the contact gap or add overlapping extrusion inside the model. |
-| Pillar diameter | 1.4 mm | 0.2 to 10 mm | Sets shaft and brace thickness. Wider pillars use more material and need more room around the model. Keep this at least as large as tip diameter. |
+| Pillar diameter | 1.3 mm | 0.2 to 10 mm | Sets shaft and brace thickness. Wider pillars use more material and need more room around the model. Keep this at least as large as tip diameter and at least two extrusion widths plus one extrusion gap wide so the trunk prints with at least two wall loops. |
 | Foot diameter | 8.0 mm | 0 to 30 mm | Sets the widest part of a bed-anchored pillar's base. At or below pillar diameter there is no flare. Nearby feet can merge. |
 | Foot height | 1.0 mm | 0 to 10 mm | Sets how far up a flared foot tapers to pillar diameter. Set to 0 to disable the flare. Pillars anchored to the model have no flared foot. |
 | Maximum branch length | 10.0 mm | 0 to 100 mm | Limits angled routes from contacts to pillars and the distance between braced pillars. Set to 0 to disable angled routing and bracing. |
